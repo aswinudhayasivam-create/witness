@@ -119,7 +119,7 @@ function idle(note) {
   clearResult();
   screen('idle', {
     title: note ?? 'Find where a student’s working turned.',
-    body: [para(note ? 'Try a JPEG or PNG photo.' : 'For teachers and tutors: photograph a student’s handwritten working. Witness finds the first line that doesn’t follow, proves it with a number, and shows the step that should be there.')],
+    body: [para(note ? 'Try a JPEG or PNG photo.' : 'For teachers and tutors: photograph a student’s handwritten working. Witness finds every line that doesn’t follow, proves each with a number, and shows the steps that should be there.')],
     go: 'Add a photo',
   });
 }
@@ -202,6 +202,7 @@ async function check() {
     showReading(lines);
     apply(lines);                               // the verdict comes from the code alone
   } catch (err) {
+    console.error(err);
     // Whatever went wrong, the page must never be left waiting on a reply that will not come.
     if (mine === turn) trouble('Something went wrong on the way.', 'Nothing was changed. Try the photo again, or use a smaller one.');
   }
@@ -240,6 +241,9 @@ async function readPhoto(href) {
   return lines;
 }
 const NEXT = { go: 'Check another photo' };
+const list = n => (n.length > 1 ? `lines ${n.slice(0, -1).join(', ')} and ${n.at(-1)}` : `line ${n[0]}`);
+// "lines 2 and 3", and a line with no number is named by what it says.
+const named = rs => [rs.some(r => r.line) ? list(rs.filter(r => r.line).map(r => r.line)) : '', ...rs.filter(r => !r.line).map(r => `“${solid(r.text)}”`)].filter(Boolean).join(' and ');
 
 /* ───────── two problems in one photo ───────── */
 function twoProblems(lines, { results, bad }) {
@@ -255,38 +259,56 @@ function twoProblems(lines, { results, bad }) {
   });
 }
 
-/* ───────── a proved break ───────── */
-function proved(lines, { results, bad }) {
-  const r = results[bad];
-  // No substitution, no proof: fall back to the honest "could not check" screen rather than
-  // drawing a claim the engine did not make.
-  if (!r?.before || !r?.after) return unchecked(lines, { results });
-  const value = `${r.name} = ${show(r.value)}`;
-  const put = el('p', 'put', 'Put in ');
-  put.append(el('b', '', solid(value)));
-  const test = el('dl', 'test');
-  const row = (no, side, sign, eq) => {
-    const sum = `${show(side.left)} ${sign} ${show(side.right)}`;
-    const d = el('div', eq.length + sum.length > 27 ? 'long' : '');
-    d.append(el('dt', '', `Line ${no}`), el('dd', 'eq', eq), el('dd', 'sum', sum));
-    test.append(d);
-  };
-  row(r.from, r.before, '=', r.prevText);
-  row(r.line, r.after, '≠', r.text);
-  const body = [put, test, para(`The same number makes line ${r.from} true and line ${r.line} false.`)];
-  const earlier = results.slice(0, bad).filter(x => x.verdict === 'unchecked');
+/* ───────── proved breaks: every line that does not follow ───────── */
+function proved(lines, checked) {
+  const { results } = checked;
+  // Every proved break, not only the first: two mistakes get two proofs.
+  const breaks = results.filter(r => r.verdict === 'wrong' && r.before && r.after);
+  if (!breaks.length) return unchecked(lines, checked);
+  const many = breaks.length > 1;
+  const body = [];
+  for (const r of breaks) {
+    const value = `${r.name} = ${show(r.value)}`;
+    const put = el('p', 'put', many ? `Line ${r.line}: put in ` : 'Put in ');
+    put.append(el('b', '', solid(value)));
+    const test = el('dl', 'test');
+    const row = (no, side, sign, eq) => {
+      const sum = `${show(side.left)} ${sign} ${show(side.right)}`;
+      const d = el('div', eq.length + sum.length > 27 ? 'long' : '');
+      d.append(el('dt', '', `Line ${no}`), el('dd', 'eq', eq), el('dd', 'sum', sum));
+      test.append(d);
+    };
+    row(r.from, r.before, '=', r.prevText);
+    row(r.line, r.after, '≠', r.text);
+    body.push(put, test, para(`The same number makes line ${r.from} true and line ${r.line} false.`));
+    // Name a slip only where the line above was itself sound: a break that follows a break is
+    // usually the same mistake carried forward, not a second one.
+    const above = results.find(x => x.index === r.prevIndex);
+    const known = above && (above.verdict === 'agrees' || above.verdict === 'start') ? slip(r.prevText, r.text) : '';
+    if (known) body.push(para(`This matches a common slip: ${known}`));
+  }
+  const first = breaks[0];
+  const earlier = results.filter(x => x.verdict === 'unchecked' && x.index < first.index);
   if (earlier.length) body.push(para(`I couldn’t check ${named(earlier)}, so there may be an earlier slip there.`));
-  const { box } = lines[bad];
-  const guess = lines[bad].guess || lines.hypothesis;
-  const known = slip(r.prevText, r.text);
-  if (known) body.push(para(`This matches a common slip: ${known}`));
-  else if (guess) body.push(para(`A guess at what happened, not proved: ${guess}`));
-  body.push(para(`This is based on what I read. If line ${r.from} or line ${r.line} is not what you wrote, correct it below.`));
-  screen('break', { title: `Line ${r.line} does not follow from line ${r.from}.`, body, plate: `Line ${r.line}, tested with ${solid(value)}`, ...NEXT });
-  whiteboard(lines, r, bad, results);
-  if (box) play([{ op: 'path', id: 'ring', color: 'red', width: 7, d: ring(box) }]);
-  else placeLine(lines[bad]);       // one follow-up for this one line, then the honest message
+  const guess = lines[first.index].guess || lines.hypothesis;
+  if (!breaks.some(b => slip(b.prevText, b.text)) && guess) body.push(para(`A guess at what happened, not proved: ${guess}`));
+  body.push(para(many
+    ? 'This is based on what I read. If any of those lines is not what was written, correct it below.'
+    : `This is based on what I read. If line ${first.from} or line ${first.line} is not what you wrote, correct it below.`));
+  const linesList = list(breaks.map(b => b.line)).replace(/^l/, 'L');
+  screen('break', {
+    title: many ? `${linesList} don’t follow.` : `Line ${first.line} does not follow from line ${first.from}.`,
+    body,
+    plate: many ? `${linesList} tested` : `Line ${first.line}, tested with ${solid(`${first.name} = ${show(first.value)}`)}`,
+    ...NEXT,
+  });
+  whiteboard(lines, breaks, results);
+  // A ring for each proved line, drawn in one pass so the second does not cancel the first.
+  const placeable = breaks.filter(r => lines[r.index]?.box);
+  if (placeable.length) play(placeable.map(r => ({ op: 'path', id: `ring-${r.line}`, color: 'red', width: 7, d: ring(lines[r.index].box) })));
+  for (const r of breaks) if (!lines[r.index]?.box) placeLine(lines[r.index]);   // one follow-up per line
 }
+
 // The model sometimes answers with no usable position for a line. Rather than send the whole
 // page again, ask once about the one line that was proved wrong.
 async function placeLine(line) {
@@ -307,37 +329,48 @@ async function placeLine(line) {
     if (b) box = line.box = [b[1] * 1000, b[0] * 1000, b[3] * 1000, b[2] * 1000];
   } catch { box = null; }
   if (mine !== checkNo || photoTurn !== turn) return;   // an edit or another photo arrived while this was out
-  if (box) { play([{ op: 'path', id: 'ring', color: 'red', width: 7, d: ring(box) }]); return; }
+  if (box) { play([{ op: 'path', id: 'ring-placed', color: 'red', width: 7, d: ring(box) }]); return; }
   $('verdict').append(para('I couldn’t place this line on the photo, so it isn’t circled.'));
 }
-const list = n => (n.length > 1 ? `lines ${n.slice(0, -1).join(', ')} and ${n.at(-1)}` : `line ${n[0]}`);
-// "lines 2 and 3", and a line with no number is named by what it says.
-const named = rs => [rs.some(r => r.line) ? list(rs.filter(r => r.line).map(r => r.line)) : '', ...rs.filter(r => !r.line).map(r => `“${solid(r.text)}”`)].filter(Boolean).join(' and ');
 
-function whiteboard(lines, r, bad, results) {
-  $('fixTitle').textContent = `From line ${r.from}, it goes like this`;
-  const heads = el('li', 'heads');
-  heads.append(el('span'), el('span', '', 'Your steps'), el('span', '', 'Correction'), el('span', '', 'What to do'));
-  // On a phone the table stacks, so the labels sit above it rather than in columns.
-  if (matchMedia('(max-width:900px)').matches) heads.style.display = 'block';
+function whiteboard(lines, breaks, results) {
+  const many = breaks.length > 1;
+  $('fixTitle').textContent = many ? 'The steps that should be there' : `From line ${breaks[0].from}, it goes like this`;
   let n = 0;
-  const yours = lines.map(l => ({ ...l, no: isStep(l) ? ++n : null })).slice(bad).filter(l => l.readable && l.no);
-  // Say a line is fine only when it was actually checked.
-  const prev = results?.find(x => x.index === r.prevIndex);
-  const fine = prev && prev.verdict === 'agrees' ? 'This line is fine.' : prev?.verdict === 'start' ? 'Nothing above this line to check it against.' : 'I couldn’t check this line.';
-  const rows = [[r.from, r.prevText, '', fine]];
-  for (let i = 0; i < Math.max(yours.length, r.correction.length); i++) {
-    const right = r.correction[i] ?? '';
-    rows.push([yours[i]?.no ?? '', yours[i]?.text ?? '', right, right && advice(i ? r.correction[i - 1] : lines[r.prevIndex].text, right)]);
-  }
-  $('steps').replaceChildren(heads, ...rows.map(([no, mine, right, why], i) => {
-    const li = el('li');
-    li.style.setProperty('--i', i);
-    li.append(el('i', '', no), el('span', 'mine', mine), el('span', 'right', right), el('span', 'why', why));
-    return li;
-  }));
+  const numbered = lines.map(l => ({ ...l, no: isStep(l) ? ++n : null }));
+  const blocks = breaks.map(r => {
+    const heads = el('li', 'heads');
+    heads.append(el('span'), el('span', '', 'Your steps'), el('span', '', 'Correction'), el('span', '', 'What to do'));
+    if (matchMedia('(max-width:900px)').matches) heads.style.display = 'block';
+    const yours = numbered.slice(r.index).filter(l => l.readable && l.no);
+    const prev = results?.find(x => x.index === r.prevIndex);
+    const fine = prev && prev.verdict === 'agrees' ? 'This line is fine.'
+      : prev?.verdict === 'start' ? 'Nothing above this line to check it against.'
+      : prev?.verdict === 'wrong' ? 'This line doesn’t follow either.'
+      : 'I couldn’t check this line.';
+    const rows = [[r.from, r.prevText, '', fine]];
+    for (let i = 0; i < Math.max(yours.length, r.correction.length); i++) {
+      const right = r.correction[i] ?? '';
+      rows.push([yours[i]?.no ?? '', yours[i]?.text ?? '', right, right && advice(i ? r.correction[i - 1] : lines[r.prevIndex].text, right)]);
+    }
+    const ol = el('ol', 'steps');
+    ol.append(heads, ...rows.map(([no, mine, right, why], i) => {
+      const li = el('li');
+      li.style.setProperty('--i', i);
+      li.append(el('i', '', no), el('span', 'mine', mine), el('span', 'right', right), el('span', 'why', why));
+      return li;
+    }));
+    if (!many) return ol;
+    const wrap = el('div', 'fixone');
+    wrap.append(el('h3', 'fixline', `From line ${r.from}`), ol);
+    return wrap;
+  });
+  $('steps').replaceChildren(...blocks);
   $('fix').hidden = false;
 }
+
+/* ───────── the photo and its circle ───────── */
+const tall = () => 1000 * photo.h / photo.w;
 /* ───────── unchecked, and nothing wrong ───────── */
 function unchecked(lines, { results }) {
   const open = results.filter(r => r.verdict === 'unchecked');
@@ -347,13 +380,13 @@ function unchecked(lines, { results }) {
     const why = !l.readable ? (l.text ? `Hard to read. I thought it said ${solid(l.text)}, but I’m not sure enough to test it.` : 'Too hard to read.')
       : /^line \d+ before it/.test(r.why) ? `It may well be right, but it depends on line ${r.from}.`
       : `I left it alone because ${r.why}.`;
-    d.append(el('dt', '', `Line ${r.line}`), el('dd', '', why));
+    d.append(el('dt', '', r.line ? `Line ${r.line}` : 'Note'), el('dd', '', r.line ? why : `“${solid(r.text)}”. ${why}`));
     test.append(d);
   }
   const fine = results.filter(r => r.verdict === 'agrees').map(r => r.line);
   const body = [para('So I haven’t circled anything. That doesn’t mean there’s a mistake.'), test];
   if (fine.length) body.push(para(`I did check ${list(fine)}, and ${fine.length > 1 ? 'they follow' : 'it follows'} from the line before.`));
-  screen('unchecked', { title: open.length > 1 ? 'I couldn’t check every step.' : 'I couldn’t check this step.', body, plate: `${list(open.map(r => r.line)).replace('l', 'L')} not checked`, ...NEXT });
+  screen('unchecked', { title: open.length > 1 ? 'I couldn’t check every step.' : 'I couldn’t check this step.', body, plate: `${named(open).replace(/^l/, 'L')} not checked`, ...NEXT });
 }
 function sound({ results }, lines) {
   const ok = results.filter(r => r.verdict === 'agrees'), last = ok.at(-1);
@@ -361,8 +394,6 @@ function sound({ results }, lines) {
   else screen('sound', { title: leftOut(lines) ? 'Every line I checked follows.' : 'Every line follows.', body: [para(`I put ${solid(`${last.name} = ${show(last.value)}`)} into each numbered line, and both sides agreed every time.`), ...(leftOut(lines) ? [para('I left out at least one line that says nothing about the letter. It is marked below.')] : []), para('I can’t tell whether line 1 was copied correctly from the question.')], ...NEXT });
 }
 
-/* ───────── the photo and its circle ───────── */
-const tall = () => 1000 * photo.h / photo.w;
 function drawPhoto() { setBoard(1000, tall(), { href: photo.href, x: 0, y: 0, w: 1000, h: tall() }); }
 // An open, slightly uneven loop, the way a person rings a line with a pencil.
 function ring(box) {

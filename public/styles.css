@@ -157,3 +157,7 @@ button:focus-visible{outline:3px solid var(--body);outline-offset:3px}
 #read li{padding:3px 0}
 /* On the narrowest phones the photo is short, so the band behind it must be too. */
 @media (max-width:360px){.wall::before{height:140px}}
+
+/* More than one break: one small table per break, each with its own heading. */
+.fixone + .fixone{margin-top:28px}
+.fixline{font:500 17px/1.4 var(--serif);color:var(--muted);margin:0 0 2px}
