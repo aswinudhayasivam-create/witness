@@ -120,3 +120,4 @@ Witness is for adults: teachers and tutors checking a student's work. It is not 
 MIT. The code that draws handwriting with a moving pen (`public/player.js`, used here to draw the circle) is cut down from [whiteboard-ai-tutor](https://github.com/molly554/whiteboard-ai-tutor), MIT licensed, at commit `e38eb8b`; its licence is kept in `LICENSE`. The rest of the code was written for this project, with AI assistance.
 
 The fonts are Besley, Hanken Grotesk, Caveat and Kalam, all under the SIL Open Font License, with each licence in `public/fonts/`.
+
