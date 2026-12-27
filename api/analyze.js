@@ -28,9 +28,16 @@ const SCHEMA = {
           text: { type: 'STRING', description: 'The line transcribed exactly as written.' },
           readable: { type: 'BOOLEAN', description: 'false only when some character could not be read with confidence.' },
           box: {
-            type: 'ARRAY',
-            description: 'Tight bounding box of this line, as fractions of image width and height: [x0, y0, x1, y1].',
-            items: { type: 'NUMBER' },
+            type: 'OBJECT',
+            description: 'Tight box around this one line, as fractions of the image width and height.',
+            properties: {
+              x1: { type: 'NUMBER', description: 'Left edge, 0 to 1.' },
+              y1: { type: 'NUMBER', description: 'Top edge, 0 to 1.' },
+              x2: { type: 'NUMBER', description: 'Right edge, 0 to 1.' },
+              y2: { type: 'NUMBER', description: 'Bottom edge, 0 to 1.' },
+            },
+            required: ['x1', 'y1', 'x2', 'y2'],
+            propertyOrdering: ['x1', 'y1', 'x2', 'y2'],
           },
         },
         required: ['text', 'readable', 'box'],
@@ -55,7 +62,7 @@ Rules:
 - Keep digits, signs, letters, brackets, subscripts and exponents exactly as written. If the paper says 2x, write 2x. Never write 2*x, and never add spaces inside a number.
 - Use a single letter for each variable exactly as written. Do not turn a digit into a letter or a letter into a digit. If you are unsure whether a mark is a letter or a digit, set readable to false and put your best reading in text.
 - Ignore crossed-out work unless it is the only thing on the line. Ignore the page, the pen, the lighting and any printed text.
-- The box must cover that line only, as fractions of the image size: [left, top, right, bottom], each between 0 and 1.
+- The box must cover that line only, as four named numbers between 0 and 1: x1 is the left edge, y1 the top, x2 the right, y2 the bottom, all as fractions of the image width and height. x1 is always less than x2, and y1 always less than y2. A line of writing is wider than it is tall.
 - hypothesis is one short sentence naming the kind of mistake you suspect, or an empty string. It is a guess for the student to consider, never a verdict.
 
 Return JSON only.`;
@@ -86,13 +93,26 @@ function refusal(status) {
 
 const BOX_PROMPT = (text, again) => `This image contains handwritten school mathematics. Exactly one line of the working reads: ${text}
 
-Give the tight bounding box of that one line${again ? ', as whole numbers on a 0 to 1000 grid of the image width and height, [left, top, right, bottom]' : ', as fractions of the image size: [left, top, right, bottom], each a number between 0 and 1'}. Do not include any other line. If you cannot find that line, return {"box": null}.
+Give the tight box around that one line as four named numbers between 0 and 1: x1 (left edge), y1 (top edge), x2 (right edge), y2 (bottom edge), each a fraction of the image width and height. x1 is always less than x2 and y1 always less than y2. A line of writing is wider than it is tall. Do not include any other line.${again ? ' Answer with the four named fields, never with a bare array.' : ''} If you cannot find that line, return {"box": null}.
 
 Return JSON only.`;
 
 const BOX_SCHEMA = {
   type: 'OBJECT',
-  properties: { box: { type: 'ARRAY', description: 'Tight box of the one line: [left, top, right, bottom] as fractions of image width and height, or null.', items: { type: 'NUMBER' } } },
+  properties: {
+    box: {
+      type: 'OBJECT',
+      description: 'Tight box of the one line as four named fractions of the image width and height, or null.',
+      properties: {
+        x1: { type: 'NUMBER', description: 'Left edge, 0 to 1.' },
+        y1: { type: 'NUMBER', description: 'Top edge, 0 to 1.' },
+        x2: { type: 'NUMBER', description: 'Right edge, 0 to 1.' },
+        y2: { type: 'NUMBER', description: 'Bottom edge, 0 to 1.' },
+      },
+      required: ['x1', 'y1', 'x2', 'y2'],
+      propertyOrdering: ['x1', 'y1', 'x2', 'y2'],
+    },
+  },
   required: ['box'],
 };
 
@@ -197,7 +217,7 @@ export default async function handler(req, res) {
       readable: l?.readable !== false,
       // The model is asked for fractions and sometimes answers in pixels; both are
       // accepted here so that a real position is never thrown away over its units.
-      box: normaliseBox(l?.box, width, height),
+      box: normaliseBox(l?.box, width, height),   // named fields, or a bare array read x-first only
     }))
     .filter(l => l.text || !l.readable);   // a line nobody could read is still a line
 
