@@ -1,3 +1,7 @@
+// Browser tests. The reader is stubbed, so the verdicts in these screenshots are computed from
+// INVENTED readings laid over the sample photo: they are fixtures for checking layout, not
+// evidence, and nothing here may be published in docs/ or the README. README images are captures
+// of the live app running its own sample.
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';

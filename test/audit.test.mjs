@@ -122,3 +122,17 @@ test('two mistakes are both proved, each with its own line', () => {
   assert.deepEqual(wrong, [2, 3], JSON.stringify(c.results.map(r => [r.line, r.verdict])));
   assert.equal(c.bad, 1);
 });
+
+test('margin notes in brackets, and as a note on its own line, are set aside', () => {
+  assert.equal(verdict('4x - 3 = 9 (+3)', '4x = 12 (/4)', 'x = 3'), 'sound');
+  assert.equal(verdict('4x - 3 = 9 (+3)', '4x = 12', 'x = 3'), 'sound');
+  assert.equal(verdict('4x = 12 (×2)', 'x = 3'), 'sound');
+  assert.equal(verdict('4x = 12', '/4', 'x = 3'), 'sound');          // a note on its own line
+  assert.equal(verdict('4x - 3 = 9', '4x = 12 (+3)', 'x = 3'), 'sound');
+});
+
+test('a fractional coefficient is cleared by multiplying', () => {
+  assert.equal(advice('x/3 = 5', 'x = 5/3'), 'Multiply both sides by 3.');
+  assert.equal(advice('x/3 = 5', 'x = 15'), 'Multiply both sides by 3.');
+  assert.equal(advice('3x = 15', 'x = 5'), 'Divide both sides by 3.');
+});
