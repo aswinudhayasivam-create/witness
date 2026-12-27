@@ -1,11 +1,12 @@
 // Interface only. checker.js decides the verdict; this file shows it.
-import { checkWorking, show, isStep, advice, label } from './checker.js';
+import { checkWorking, show, isStep, advice, label, leftOut, slip } from './checker.js';
 import { setBoard, play } from './player.js';
 
 const $ = id => document.getElementById(id);
 let photo = null;      // {href, w, h}
 let currentLines = null;   // the reading on screen, so an edit can be checked again
 let editTimer = null;
+let checkNo = 0;       // goes up with every check, so a late circle cannot land on a newer verdict
 let turn = 0;          // goes up with every new photo or check, so late replies are dropped
 
 /* ───────── small helpers ───────── */
@@ -26,6 +27,7 @@ function screen(state, { title, body = [], go, alt = false, plate = '' }) {
   $('sample').hidden = state !== 'idle';
   $('privacy').hidden = state !== 'idle';
 }
+const rowLabel = (step, n) => (step ? `Line ${n} as read from your photo. You can correct it.` : 'A line of context. You can correct it.');
 function showReading(lines = []) {
   const rows = lines.length ? lines : [null, null, null, null];
   $('note').hidden = !lines.length;
@@ -53,7 +55,7 @@ function showReading(lines = []) {
       });
       // Enter ends the edit and puts the phone's keyboard away.
       b.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); b.blur(); } });
-      b.setAttribute('aria-label', step ? `Line ${n} as read from your photo. You can correct it.` : 'A line of context. You can correct it.');
+      b.setAttribute('aria-label', rowLabel(step, n));
       b.addEventListener('input', () => {
         l.text = b.textContent.trim();
         l.readable = true;             // the student has read it, so it can be checked now
@@ -77,6 +79,7 @@ function renumber() {
     const step = isStep(l);
     if (step) n += 1;
     li.firstChild.textContent = step ? n : '';
+    li.querySelector('b')?.setAttribute('aria-label', rowLabel(step, n));
     const span = li.lastChild, note = span.querySelector('small');
     const want = !l.readable ? 'My best guess. This line is hard to read.' : label(l.text);
     if (!want && note) note.remove();
@@ -91,14 +94,22 @@ function queueCheck() {
   editTimer = setTimeout(() => { if (currentLines) apply(currentLines); }, 350);
 }
 function apply(lines) {
+  checkNo += 1;
   drawPhoto();                     // clear the board and any old circle before deciding again
-  const checked = checkWorking(lines);
+  let checked;
+  try { checked = checkWorking(lines); }
+  catch (err) {                    // never leave the last verdict beside new text
+    console.error(err);
+    $('how').hidden = true; $('fix').hidden = true;
+    screen('unchecked', { title: 'I couldn’t check this.', body: [para('So I haven’t circled anything. That doesn’t mean there’s a mistake.')], ...NEXT });
+    return renumber();
+  }
   $('how').hidden = true;
   $('fix').hidden = true;          // the correction belongs only to a proved break
   if (checked.bad >= 0 && checked.second >= 0) twoProblems(lines, checked);
   else if (checked.bad >= 0) proved(lines, checked);
   else if (checked.results.some(r => r.verdict === 'unchecked')) unchecked(lines, checked);
-  else sound(checked);
+  else sound(checked, lines);
   renumber();                      // the numbers follow the text, not the photo
 }
 
@@ -107,15 +118,15 @@ function idle(note) {
   photo = null;
   clearResult();
   screen('idle', {
-    title: note ?? 'Find the line where your working turned.',
-    body: [para(note ? 'Try a JPEG or PNG photo.' : 'Photograph the working you got wrong. Witness finds the first line that doesn’t follow, proves it with a number, and shows you the step that should be there.')],
+    title: note ?? 'Find where a student’s working turned.',
+    body: [para(note ? 'Try a JPEG or PNG photo.' : 'For teachers and tutors: photograph a student’s handwritten working. Witness finds the first line that doesn’t follow, proves it with a number, and shows the step that should be there.')],
     go: 'Add a photo',
   });
 }
 function ready() {
   clearResult();
   drawPhoto();
-  screen('ready', { title: 'Is every line in the photo?', body: [para('Check that the writing is sharp and nothing is cut off at the edges.')], go: 'Check my working', alt: true });
+  screen('ready', { title: 'Is every line in the photo?', body: [para('Check that the writing is sharp and nothing is cut off at the edges.'), para('Checking sends this photo through our server on Vercel to Google’s free Gemini tier, where human reviewers may read it. Leave out names and schools.')], go: 'Check my working', alt: true });
 }
 function trouble(title, text) {
   screen('trouble', { title, body: [para(text)], go: 'Try again', alt: true });
@@ -186,7 +197,7 @@ async function check() {
       return;
     }
     if (mine !== turn) return;
-    if (!lines.length) { trouble('I couldn’t find any working.', 'Try a closer, brighter photo with the writing filling the frame.'); return; }
+    if (!lines.length) { trouble('I couldn’t find any working.', 'Try a closer, brighter photo with the writing filling the frame. I read handwriting only, so printed working is ignored.'); return; }
     currentLines = lines;
     showReading(lines);
     apply(lines);                               // the verdict comes from the code alone
@@ -195,26 +206,32 @@ async function check() {
     if (mine === turn) trouble('Something went wrong on the way.', 'Nothing was changed. Try the photo again, or use a smaller one.');
   }
 }
+// The server stops at 30 s. A phone that loses signal may never hear back, so stop waiting too.
+async function post(body, ms) {
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), ms);
+  try {
+    const r = await fetch('/api/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: stop.signal });
+    const data = await r.json().catch(e => { if (stop.signal.aborted) throw e; return {}; });
+    return { r, data };
+  } catch (e) {
+    if (stop.signal.aborted) throw { shown: 'Reading the photo took too long. Check your connection and try again.' };
+    throw e;
+  } finally { clearTimeout(timer); }
+}
 async function readPhoto(href) {
-  const r = await fetch('/api/analyze', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    // width and height are the size actually sent: the model sometimes answers boxes in
-    // pixels, and the server can only turn those into fractions with the real image size.
-    body: JSON.stringify({
-      image: href.slice(href.indexOf(',') + 1),
-      mimeType: 'image/jpeg',
-      width: photo.w,
-      height: photo.h,
-    }),
-  });
-  const data = await r.json().catch(() => ({}));
+  const { r, data } = await post({
+    image: href.slice(href.indexOf(',') + 1),
+    mimeType: 'image/jpeg',
+    width: photo.w,
+    height: photo.h,
+  }, 35_000);
   if (!r.ok || !Array.isArray(data.lines)) throw { shown: data.error ?? 'The server had a problem. Try again.' };
   // The engine gives boxes as fractions of the image; this board is measured in 0..1000.
   // It also gives one hypothesis for the page rather than one per line, so it is carried
   // here and shown against the line that was proved wrong.
   const lines = data.lines.map(l => ({
     text: l.text,
+    read: l.text,
     readable: l.readable !== false,
     box: Array.isArray(l.box) ? [l.box[1] * 1000, l.box[0] * 1000, l.box[3] * 1000, l.box[2] * 1000] : null,
     guess: '',
@@ -257,43 +274,45 @@ function proved(lines, { results, bad }) {
   row(r.from, r.before, '=', r.prevText);
   row(r.line, r.after, '≠', r.text);
   const body = [put, test, para(`The same number makes line ${r.from} true and line ${r.line} false.`)];
-  const earlier = results.slice(0, bad).filter(x => x.verdict === 'unchecked').map(x => x.line);
-  if (earlier.length) body.push(para(`I couldn’t check ${list(earlier)}, so there may be an earlier slip there.`));
+  const earlier = results.slice(0, bad).filter(x => x.verdict === 'unchecked');
+  if (earlier.length) body.push(para(`I couldn’t check ${named(earlier)}, so there may be an earlier slip there.`));
   const { box } = lines[bad];
   const guess = lines[bad].guess || lines.hypothesis;
-  if (guess) body.push(para(`A guess at what happened, not proved: ${guess}`));
+  const known = slip(r.prevText, r.text);
+  if (known) body.push(para(`This matches a common slip: ${known}`));
+  else if (guess) body.push(para(`A guess at what happened, not proved: ${guess}`));
+  body.push(para(`This is based on what I read. If line ${r.from} or line ${r.line} is not what you wrote, correct it below.`));
   screen('break', { title: `Line ${r.line} does not follow from line ${r.from}.`, body, plate: `Line ${r.line}, tested with ${solid(value)}`, ...NEXT });
   whiteboard(lines, r, bad, results);
   if (box) play([{ op: 'path', id: 'ring', color: 'red', width: 7, d: ring(box) }]);
-  else placeLine(lines[bad].text);   // one follow-up for this one line, then the honest message
+  else placeLine(lines[bad]);       // one follow-up for this one line, then the honest message
 }
 // The model sometimes answers with no usable position for a line. Rather than send the whole
 // page again, ask once about the one line that was proved wrong.
-async function placeLine(text) {
-  const mine = turn;
+async function placeLine(line) {
+  const mine = checkNo, photoTurn = turn;
   let box = null;
   try {
-    const r = await fetch('/api/analyze', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        mode: 'box',
-        image: photo.href.slice(photo.href.indexOf(',') + 1),
-        mimeType: 'image/jpeg',
-        width: photo.w,
-        height: photo.h,
-        text,
-      }),
-    });
-    const d = await r.json().catch(() => ({}));
+    // Asked once per line, by the words on the paper: an edit does not change where the line sits.
+    line.asked ??= post({
+      mode: 'box',
+      image: photo.href.slice(photo.href.indexOf(',') + 1),
+      mimeType: 'image/jpeg',
+      width: photo.w,
+      height: photo.h,
+      text: line.read || line.text,
+    }, 15_000);
+    const { data: d } = await line.asked;
     const b = Array.isArray(d.box) && d.box.length === 4 ? d.box : null;
-    if (b) box = [b[1] * 1000, b[0] * 1000, b[3] * 1000, b[2] * 1000];
+    if (b) box = line.box = [b[1] * 1000, b[0] * 1000, b[3] * 1000, b[2] * 1000];
   } catch { box = null; }
-  if (mine !== turn) return;                        // another photo arrived while this was out
+  if (mine !== checkNo || photoTurn !== turn) return;   // an edit or another photo arrived while this was out
   if (box) { play([{ op: 'path', id: 'ring', color: 'red', width: 7, d: ring(box) }]); return; }
   $('verdict').append(para('I couldn’t place this line on the photo, so it isn’t circled.'));
 }
 const list = n => (n.length > 1 ? `lines ${n.slice(0, -1).join(', ')} and ${n.at(-1)}` : `line ${n[0]}`);
+// "lines 2 and 3", and a line with no number is named by what it says.
+const named = rs => [rs.some(r => r.line) ? list(rs.filter(r => r.line).map(r => r.line)) : '', ...rs.filter(r => !r.line).map(r => `“${solid(r.text)}”`)].filter(Boolean).join(' and ');
 
 function whiteboard(lines, r, bad, results) {
   $('fixTitle').textContent = `From line ${r.from}, it goes like this`;
@@ -305,7 +324,7 @@ function whiteboard(lines, r, bad, results) {
   const yours = lines.map(l => ({ ...l, no: isStep(l) ? ++n : null })).slice(bad).filter(l => l.readable && l.no);
   // Say a line is fine only when it was actually checked.
   const prev = results?.find(x => x.index === r.prevIndex);
-  const fine = prev && prev.verdict === 'agrees' ? 'This line is fine.' : 'I couldn’t check this line.';
+  const fine = prev && prev.verdict === 'agrees' ? 'This line is fine.' : prev?.verdict === 'start' ? 'Nothing above this line to check it against.' : 'I couldn’t check this line.';
   const rows = [[r.from, r.prevText, '', fine]];
   for (let i = 0; i < Math.max(yours.length, r.correction.length); i++) {
     const right = r.correction[i] ?? '';
@@ -336,10 +355,10 @@ function unchecked(lines, { results }) {
   if (fine.length) body.push(para(`I did check ${list(fine)}, and ${fine.length > 1 ? 'they follow' : 'it follows'} from the line before.`));
   screen('unchecked', { title: open.length > 1 ? 'I couldn’t check every step.' : 'I couldn’t check this step.', body, plate: `${list(open.map(r => r.line)).replace('l', 'L')} not checked`, ...NEXT });
 }
-function sound({ results }) {
+function sound({ results }, lines) {
   const ok = results.filter(r => r.verdict === 'agrees'), last = ok.at(-1);
   if (!last) screen('sound', { title: 'There’s nothing for me to compare.', body: [para('I need at least two equations, one under the other, before I can check a step. What I read is listed below, so you can see what I made of the page.')], ...NEXT });
-  else screen('sound', { title: 'Every line follows.', body: [para(`I put ${solid(`${last.name} = ${show(last.value)}`)} into each line, and both sides agreed every time.`), para('I can’t tell whether line 1 was copied correctly from the question.')], ...NEXT });
+  else screen('sound', { title: leftOut(lines) ? 'Every line I checked follows.' : 'Every line follows.', body: [para(`I put ${solid(`${last.name} = ${show(last.value)}`)} into each numbered line, and both sides agreed every time.`), ...(leftOut(lines) ? [para('I left out at least one line that says nothing about the letter. It is marked below.')] : []), para('I can’t tell whether line 1 was copied correctly from the question.')], ...NEXT });
 }
 
 /* ───────── the photo and its circle ───────── */

@@ -135,8 +135,8 @@ button:focus-visible{outline:3px solid var(--body);outline-offset:3px}
 .sample:hover{color:var(--body)}
 .sample[hidden]{display:none}
 .note{margin:2px 0 0;font-size:16px;line-height:1.4;color:var(--muted)}
-.privacy{max-width:36ch;margin:14px auto 0;font-size:14.5px;line-height:1.5;color:var(--muted);text-align:center}
-@media (max-width:640px){.privacy{font-size:14px;max-width:32ch}}
+.privacy{max-width:34ch;margin:14px auto 0;font-size:14px;line-height:1.45;color:var(--muted);text-align:center}
+@media (max-width:640px){.privacy{font-size:13px;max-width:30ch}}
 #read b{outline:none;border-bottom:1px solid transparent;min-width:2ch;display:inline-block;cursor:text;-webkit-user-select:text;user-select:text;-webkit-tap-highlight-color:transparent}
 #read b:hover{border-bottom-color:var(--rule)}
 #read b:focus{border-bottom-color:var(--second);background:#FFFDF7}
@@ -148,3 +148,12 @@ button:focus-visible{outline:3px solid var(--body);outline-offset:3px}
   .steps .heads span:not(:first-child) + span::before{content:'· '}
   .steps .heads span:first-child{display:none}
 }
+
+/* Keep the privacy notice above the fold on a laptop screen. */
+@media (min-width:900px){.blank{aspect-ratio:auto;height:clamp(240px,calc(100vh - 360px),560px)}}
+/* Every control is at least 44px tall, so a thumb can hit it. */
+.sample{min-height:44px}
+#read b{min-height:44px;min-width:44px;padding:8px 0}
+#read li{padding:3px 0}
+/* On the narrowest phones the photo is short, so the band behind it must be too. */
+@media (max-width:360px){.wall::before{height:140px}}
