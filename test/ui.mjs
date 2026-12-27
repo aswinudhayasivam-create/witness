@@ -52,9 +52,7 @@ for (const [name, viewport] of [['desktop', { width: 1440, height: 900 }], ['pho
     await page.goto('http://127.0.0.1:8099/', { waitUntil: 'networkidle' });
     if (label === 'break') await page.screenshot({ path: `shots/${name}-idle.png`, fullPage: true });
     await page.click('#sample');                                   // the sample, through the real upload path
-    await page.waitForSelector('body[data-state="ready"]');
-    if (label === 'break') await page.screenshot({ path: `shots/${name}-ready.png`, fullPage: true });
-    await page.click('#go');
+    // one click is all it takes: the sample runs the check itself, with no confirm step
     await page.waitForSelector(`body[data-state="${label}"]`, { timeout: 20000 });
     await page.waitForTimeout(3200);
     if (label === 'break') {
@@ -117,8 +115,6 @@ const say = page => page.evaluate(() => document.getElementById('verdict').inner
     body: JSON.stringify(PAYLOADS.break),
   });
   await page.click('#sample');
-  await page.waitForSelector('body[data-state="ready"]');
-  await page.click('#go');
   await page.waitForSelector('body[data-state="break"]', { timeout: 20000 });
   await page.waitForTimeout(3200);
   assert.ok(await rings(page) > 0, 'a normalised box must still be circled');
@@ -135,8 +131,6 @@ const say = page => page.evaluate(() => document.getElementById('verdict').inner
     { text: 'x = 6', readable: true, box: null },
   ] });
   await page.click('#sample');
-  await page.waitForSelector('body[data-state="ready"]');
-  await page.click('#go');
   await page.waitForSelector('body[data-state="break"]', { timeout: 20000 });
   await page.waitForTimeout(600);
   assert.equal(await rings(page), 0, 'no box, no circle');
@@ -148,8 +142,6 @@ const say = page => page.evaluate(() => document.getElementById('verdict').inner
 {
   const page = await open(null, { status: 500, body: JSON.stringify({ error: 'The free reading quota is used up for now. Try again in a minute.' }) });
   await page.click('#sample');
-  await page.waitForSelector('body[data-state="ready"]');
-  await page.click('#go');
   await page.waitForSelector('body[data-state="trouble"]', { timeout: 20000 });
   assert.match(await say(page), /quota is used up/, 'the server message must reach the page');
   assert.equal(await page.evaluate(() => document.getElementById('go').textContent), 'Try again');
@@ -161,8 +153,6 @@ const say = page => page.evaluate(() => document.getElementById('verdict').inner
 {
   const page = await open({ lines: [], empty: true });
   await page.click('#sample');
-  await page.waitForSelector('body[data-state="ready"]');
-  await page.click('#go');
   await page.waitForSelector('body[data-state="trouble"]', { timeout: 20000 });
   const head = await page.evaluate(() => document.getElementById('title').textContent);
   assert.match(head, /couldn.t find any working/, `empty reading title: ${head}`);
@@ -173,8 +163,6 @@ const say = page => page.evaluate(() => document.getElementById('verdict').inner
 {
   const page = await open(PAYLOADS.break);
   await page.click('#sample');
-  await page.waitForSelector('body[data-state="ready"]');
-  await page.click('#go');
   await page.waitForSelector('body[data-state="break"]', { timeout: 20000 });
   await page.waitForTimeout(600);
   const heading = page.locator('#read b').nth(0);
@@ -186,6 +174,135 @@ const say = page => page.evaluate(() => document.getElementById('verdict').inner
   await page.waitForTimeout(900);
   const back = await page.evaluate(() => [...document.querySelectorAll('#read i')].map(i => i.textContent));
   assert.deepEqual(back, ['', '1', '2', '3'], `and unnumbered again when it is a heading: ${JSON.stringify(back)}`);
+  await page.context().close();
+}
+
+// 6. a break with no usable box: one targeted follow-up, and the circle if it answers
+{
+  let calls = [];
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+  const page = await ctx.newPage();
+  page.on('pageerror', e => problems.push(`place: ${e.message}`));
+  page.on('console', m => { if (m.type() === 'error') problems.push(`place: ${m.text()}`); });
+  await page.route('**/api/analyze', async route => {
+    const sent = JSON.parse(route.request().postData() || '{}');
+    calls.push(sent);
+    const body = sent.mode === 'box'
+      ? { box: [0.1, 0.6, 0.45, 0.69] }                    // the line, placed on the second ask
+      : { hypothesis: '', lines: [
+          { text: '3x + 5 = 20', readable: true, box: box(0.2) },
+          { text: '3x = 15', readable: true, box: box(0.4) },
+          { text: 'x = 6', readable: true, box: null },      // the line the checker proves wrong
+        ] };
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  });
+  await page.goto('http://127.0.0.1:8099/', { waitUntil: 'networkidle' });
+  await page.click('#sample');
+  await page.waitForSelector('body[data-state="break"]', { timeout: 20000 });
+  await page.waitForTimeout(3400);
+  assert.equal(calls.length, 2, `exactly one follow-up, got ${calls.length} calls`);
+  assert.equal(calls[1].mode, 'box');
+  assert.equal(calls[1].text, 'x = 6', 'the follow-up asks only about the proved line');
+  assert.ok(calls[1].width > 1 && calls[1].height > 1, 'the follow-up carries the image size');
+  assert.ok(await rings(page) > 0, 'a placed line must be circled');
+  assert.doesNotMatch(await say(page), /couldn.t place this line/);
+  await page.screenshot({ path: 'shots/edge-placed.png', fullPage: true });
+  await page.context().close();
+}
+
+// 7. and when the follow-up cannot place it either, the page says so and stops asking
+{
+  let calls = 0;
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+  const page = await ctx.newPage();
+  page.on('pageerror', e => problems.push(`unplaced: ${e.message}`));
+  page.on('console', m => { if (m.type() === 'error') problems.push(`unplaced: ${m.text()}`); });
+  await page.route('**/api/analyze', async route => {
+    calls += 1;
+    const sent = JSON.parse(route.request().postData() || '{}');
+    const body = sent.mode === 'box' ? { box: null } : { lines: [
+      { text: '3x = 15', readable: true, box: box(0.4) },
+      { text: 'x = 6', readable: true, box: null },
+    ] };
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  });
+  await page.goto('http://127.0.0.1:8099/', { waitUntil: 'networkidle' });
+  await page.click('#sample');
+  await page.waitForSelector('body[data-state="break"]', { timeout: 20000 });
+  await page.waitForTimeout(1500);
+  assert.equal(calls, 2, `one read plus one follow-up, got ${calls}`);
+  assert.equal(await rings(page), 0);
+  assert.match(await say(page), /couldn.t place this line/, 'the honest message stays');
+  await page.context().close();
+}
+
+// 8. the reading rows take a tap on a phone: focused, editable, and the keyboard has a target
+{
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
+  const page = await ctx.newPage();
+  page.on('pageerror', e => problems.push(`tap: ${e.message}`));
+  page.on('console', m => { if (m.type() === 'error') problems.push(`tap: ${m.text()}`); });
+  await page.route('**/api/analyze', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(PAYLOADS.break) }));
+  await page.goto('http://127.0.0.1:8099/', { waitUntil: 'networkidle' });
+  await page.click('#sample');
+  await page.waitForSelector('body[data-state="break"]', { timeout: 20000 });
+  await page.waitForTimeout(800);
+  const row = page.locator('#read b').nth(3);
+  await row.tap();
+  const focused = await page.evaluate(() => {
+    const b = document.querySelectorAll('#read b')[3];
+    return { isActive: document.activeElement === b, editable: b.isContentEditable,
+             selectable: getComputedStyle(b).webkitUserSelect || getComputedStyle(b).userSelect };
+  });
+  assert.ok(focused.isActive, 'a tapped row must take focus, which is what raises the keyboard');
+  assert.equal(focused.editable, true, 'the row must be editable');
+  assert.notEqual(focused.selectable, 'none', 'the row must be selectable, or iOS will not focus it');
+  await page.keyboard.type('5');                    // a typed character reaches the row
+  await page.waitForTimeout(900);
+  assert.match(await row.innerText(), /5/, 'typing must land in the row');
+  await page.context().close();
+}
+
+// 9. a check line and a false check: no crash, and the page never stays on "Reading…"
+{
+  const page = await open({ lines: [
+    { text: '3(5) + 5 = 20', readable: true, box: box(0.2) },
+    { text: '15 + 5 = 21', readable: true, box: box(0.4) },
+  ] });
+  await page.click('#sample');
+  await page.waitForFunction(() => ['break', 'sound', 'unchecked', 'trouble'].includes(document.body.dataset.state), null, { timeout: 20000 });
+  const state = await page.evaluate(() => document.body.dataset.state);
+  assert.ok(['break', 'sound', 'unchecked', 'trouble'].includes(state), `left in state ${state}`);
+  assert.equal(await rings(page), 0, 'a check line is never circled');
+  await page.context().close();
+}
+
+// 10. correct working with a check line in it is not called wrong
+{
+  const page = await open({ lines: [
+    { text: 'x = 5', readable: true, box: box(0.2) },
+    { text: '3(5) + 5 = 20', readable: true, box: box(0.4) },
+    { text: 'x = 5', readable: true, box: box(0.6) },
+  ] });
+  await page.click('#sample');
+  await page.waitForSelector('body[data-state="sound"]', { timeout: 20000 });
+  assert.equal(await rings(page), 0, 'a correct answer must never be circled');
+  const numbers = await page.evaluate(() => [...document.querySelectorAll('#read i')].map(i => i.textContent));
+  assert.deepEqual(numbers, ['1', '', '2'], `a check line is unnumbered: ${JSON.stringify(numbers)}`);
+  await page.context().close();
+}
+
+// 11. the privacy warning is on the page, beside the photo button, not in a fold
+{
+  const page = await open(PAYLOADS.break);
+  const text = await page.evaluate(() => {
+    const p = document.getElementById('privacy');
+    return { hidden: p.hidden, text: p.innerText, box: p.getBoundingClientRect() };
+  });
+  assert.equal(text.hidden, false, 'the warning must be visible before a photo is chosen');
+  assert.match(text.text, /Google/);
+  assert.match(text.text, /reviewers/);
+  assert.ok(text.box.width > 0 && text.box.top < 900, 'and it must be on screen, not below the fold');
   await page.context().close();
 }
 

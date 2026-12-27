@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkWorking, parseLine, show } from '../public/checker.js';
+import { checkWorking, parseLine, show, advice, label } from '../public/checker.js';
 
 const run = (...lines) => checkWorking(lines.map(l => (typeof l === 'string' ? { text: l, readable: true } : l)));
 const verdicts = r => r.results.map(x => x.verdict).join(' ');
@@ -43,7 +43,7 @@ test('the proof holds: the value balances the line before and not the line after
 
 test('what cannot be proven is unchecked, never wrong', () => {
   for (const [a, b] of [
-    ['3x = 10', 'x = 3.33'], ['3x = 5', 'x = 1.6'], ['x = 4', '4 = 4'], ['x = x + 1', 'x = 3'],
+    ['3x = 10', 'x = 3.33'], ['3x = 5', 'x = 1.6'], ['x = x + 1', 'x = 3'],
     ['x^2 = 9', 'x = 3'], ['x * x = 9', 'x = 3'], ['6/x = 2', 'x = 3'], ['2x = 8', 'y = 4'], ['x + y = 3', 'x = 1'],
     ['3/4x = 6', 'x = 8'], ['2x = 8', 'x = 8/2 = 4'], ['2 1/2 x = 5', 'x = 2'], ['2x = 8', 'x = '], ['2x = 8', 'x = 4)'],
     ['2x = 8', '(x = 4'], ['2x = 8', 'x = 1,5'], ['2x = 8', 'x ≈ 4 = 4'], ['2x = 8', 'x = 1/0'], ['2x = 8', 'x3 = 12'], ['2½x = 5', 'x = 9'],
@@ -91,4 +91,20 @@ test('random working: correct steps agree, altered steps are caught', () => {
 test('parser keeps multiplication signs and brackets straight', () => {
   assert.equal(show(parseLine('2 × (x − 1) = 6 ÷ 2').root), '5/2');
   assert.equal(show(parseLine('(2x+1)(3) = 9').root), '1');
+});
+
+test('the advice for a division is a division, with a heading above it', () => {
+  assert.equal(advice('3x = 15', 'x = 5'), 'Divide both sides by 3.');
+  // the same pair with a heading at the top of the reading: the advice must not drift
+  const r = run('Q4 solve for x', '3x + 5 = 20', '3x = 15', 'x = 6');
+  assert.equal(r.bad, 3);
+  assert.deepEqual(r.results[3].correction, ['x = 5']);
+  assert.equal(advice(r.results[3].prevText, 'x = 5'), 'Divide both sides by 3.');
+});
+
+test('a check line is context, and a fragment is reported', () => {
+  assert.equal(label('3(5) + 5 = 20'), 'A check, not a step, so I left it out of the numbering.');
+  assert.equal(label('x - 6'), 'Not a whole equation, so I could not check it.');
+  assert.equal(label('Q4 solve for x'), 'Not an equation, so I left it out.');
+  assert.equal(label('3x = 15'), '');
 });

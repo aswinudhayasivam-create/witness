@@ -18,22 +18,29 @@ const close = (a, b) => a.every((n, i) => Math.abs(n - b[i]) < 1e-9);
 
 test('pixel boxes come back as fractions of the image the page sent', async () => {
   let sent;
-  globalThis.fetch = async (_url, init) => { sent = JSON.parse(init.body); return reply([{ text: 'x = 6', readable: true, box: [203, 114, 258, 334] }]); };
+  globalThis.fetch = async (_url, init) => { sent = JSON.parse(init.body); return reply([{ text: 'x = 6', readable: true, box: [127, 456, 365, 495] }]); };
   const r = await call({ image: 'AAAA', mimeType: 'image/jpeg', width: 1100, height: 760 });
   assert.equal(r.code, 200);
   const box = r.body.lines[0].box;
-  assert.ok(close(box, [203 / 1100, 114 / 760, 258 / 1100, 334 / 760]), JSON.stringify(box));
+  assert.ok(close(box, [127 / 1100, 456 / 760, 365 / 1100, 495 / 760]), JSON.stringify(box));
   // the shape that broke a live deploy must never come back
   assert.equal(sent.generationConfig.thinkingConfig, undefined);
   assert.equal(sent.generationConfig.temperature, 0);
   assert.equal(sent.generationConfig.responseMimeType, 'application/json');
 });
 
-test('a pixel box with no image size is dropped rather than guessed', async () => {
-  globalThis.fetch = async () => reply([{ text: 'x = 6', readable: true, box: [203, 114, 258, 334] }]);
+test('the live reply is taken as it came', async () => {
+  // the exact box a live call gave for "3x + 5 = 20" on the sample, in fractions, x first
+  globalThis.fetch = async () => reply([{ text: '3x + 5 = 20', readable: true, box: [0.111, 0.201, 0.334, 0.264] }]);
+  const r = await call({ image: 'AAAA', mimeType: 'image/jpeg', width: 1100, height: 760 });
+  assert.ok(close(r.body.lines[0].box, [0.111, 0.201, 0.334, 0.264]), JSON.stringify(r.body.lines[0].box));
+});
+
+test('a box with no image size still gets placed on the 0..1000 grid', async () => {
+  globalThis.fetch = async () => reply([{ text: 'x = 6', readable: true, box: [123, 600, 216, 651] }]);
   const r = await call({ image: 'AAAA', mimeType: 'image/jpeg' });
   assert.equal(r.code, 200);
-  assert.equal(r.body.lines[0].box, null);
+  assert.ok(close(r.body.lines[0].box, [0.123, 0.6, 0.216, 0.651]), JSON.stringify(r.body.lines[0].box));
 });
 
 test('fractional boxes pass through untouched', async () => {
@@ -111,4 +118,48 @@ test('a network failure is retried once, then reported', async () => {
   assert.equal(calls, 2);
   assert.equal(r.code, 502);
   assert.match(r.body.error, /could not be reached/);
+});
+
+// ── the targeted call that places one line ──
+const boxReply = box => ({ ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify({ box }) }] } }] }) });
+
+test('the box call asks about one line and normalises what comes back', async () => {
+  let sent, calls = 0;
+  globalThis.fetch = async (_u, init) => { calls += 1; sent = JSON.parse(init.body); return boxReply([203, 456, 524, 258]); };
+  const r = await call({ mode: 'box', image: 'AAAA', mimeType: 'image/jpeg', width: 1100, height: 760, text: 'x = 6' });
+  assert.equal(calls, 1, 'one attempt, no retry');
+  assert.equal(r.code, 200);
+  // [top, left, bottom, right] as the model sent it, turned into [x0, y0, x1, y1] fractions
+  assert.ok(close(r.body.box, [203 / 1100, 258 / 760, 524 / 1100, 456 / 760]), JSON.stringify(r.body.box));
+  const prompt = sent.contents[0].parts[1].text;
+  assert.match(prompt, /x = 6/, 'the prompt names the one line');
+  assert.match(prompt, /between 0 and 1/);
+  assert.equal(sent.contents[0].parts[0].inlineData.data, 'AAAA');
+});
+
+test('the box call answers null rather than guessing', async () => {
+  globalThis.fetch = async () => boxReply(null);
+  assert.equal((await call({ mode: 'box', image: 'AAAA', width: 1100, height: 760, text: 'x = 6' })).body.box, null);
+  globalThis.fetch = async () => boxReply([0.9, 0.9, 0.9005, 0.9006]);      // too small to circle
+  assert.equal((await call({ mode: 'box', image: 'AAAA', width: 1100, height: 760, text: 'x = 6' })).body.box, null);
+  globalThis.fetch = async () => ({ ok: false, status: 503, json: async () => ({}) });
+  assert.equal((await call({ mode: 'box', image: 'AAAA', width: 100, height: 100, text: 'x = 6' })).body.box, null);
+  globalThis.fetch = async () => { throw new Error('down'); };
+  assert.equal((await call({ mode: 'box', image: 'AAAA', width: 100, height: 100, text: 'x = 6' })).body.box, null);
+});
+
+test('the box call without a line is a bad request', async () => {
+  let calls = 0;
+  globalThis.fetch = async () => { calls += 1; return boxReply(null); };
+  assert.equal((await call({ mode: 'box', image: 'AAAA' })).code, 400);
+  assert.equal(calls, 0, 'nothing is sent to the model');
+});
+
+test('an ordinary error is not reported as a spent quota', async () => {
+  globalThis.fetch = async () => ({ ok: false, status: 400, json: async () => ({ error: { message: 'generateContent: bad request, the model name is wrong' } }) });
+  const r = await call({ image: 'AAAA' });
+  assert.equal(r.code, 502);
+  assert.doesNotMatch(r.body.error, /quota/, r.body.error);
+  globalThis.fetch = async () => ({ ok: false, status: 429, json: async () => ({ error: { message: 'You exceeded your current quota' } }) });
+  assert.equal((await call({ image: 'AAAA' })).code, 429);
 });

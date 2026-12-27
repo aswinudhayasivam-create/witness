@@ -163,10 +163,16 @@ test('a check line that comes out true is not a step and does not break the numb
   assert.equal(isStep('3x = 1S'), true);       // unreadable arithmetic is still a step
 });
 
-test('a labelled line that is false is still caught', () => {
+test('a check that does not come out true is reported, not passed over', () => {
+  // A line with no letter in it is never a step, so it cannot be circled as one. A false check
+  // is still reported: the page says it could not check that line and why.
   const r = findFirstBreak(['3x + 5 = 20', '3x = 15', 'check: 3(6) + 5 = 20', 'x = 6']);
-  assert.equal(r.verdict, 'break');
-  assert.match(r.cur.text, /^check:/);
+  const bad = r.problems.find(p => p.index === 2);
+  assert.ok(bad, JSON.stringify(r.problems));
+  assert.match(bad.reason, /does not come out true/);
+  // and the check does not become the line the next step is measured against
+  assert.equal(r.prev.text, '3x = 15');
+  assert.equal(r.cur.text, 'x = 6');
 });
 
 test('numbering stays contiguous with notes at the start, middle and end', () => {
@@ -176,4 +182,18 @@ test('numbering stays contiguous with notes at the start, middle and end', () =>
   const r = findFirstBreak(lines);
   assert.equal(r.index, 4);                    // x = 6 is the fifth line of the page, the third of the working
   assert.equal(r.prevIndex, 3);
+});
+
+test('a check line is not compared with the answer below it', () => {
+  // x = 5, then the check 3(5) + 5 = 20, then x = 5 again. The last line must be measured
+  // against the first, not against the check, or a correct answer gets circled.
+  const r = findFirstBreak(['x = 5', '3(5) + 5 = 20', 'x = 5']);
+  assert.equal(r.verdict, 'clean', JSON.stringify(r).slice(0, 300));
+  assert.equal(isStep('3(5) + 5 = 20'), false);
+});
+
+test('a line with no equals sign that is not words is reported, not dropped', () => {
+  const r = findFirstBreak(['3x + 5 = 20', '3x = 15', 'x - 6']);
+  assert.equal(r.verdict, 'partial');
+  assert.ok(r.problems.some(p => p.index === 2), JSON.stringify(r.problems));
 });
