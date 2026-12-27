@@ -102,7 +102,8 @@ const BOX_SCHEMA = {
   properties: {
     box: {
       type: 'OBJECT',
-      description: 'Tight box of the one line as four named fractions of the image width and height, or null.',
+      nullable: true,
+      description: 'Tight box of the one line as four named fractions of the image width and height, or null when the line cannot be found.',
       properties: {
         x1: { type: 'NUMBER', description: 'Left edge, 0 to 1.' },
         y1: { type: 'NUMBER', description: 'Top edge, 0 to 1.' },
@@ -113,7 +114,6 @@ const BOX_SCHEMA = {
       propertyOrdering: ['x1', 'y1', 'x2', 'y2'],
     },
   },
-  required: ['box'],
 };
 
 // One line, one box. Never a verdict, and never more than one attempt.
