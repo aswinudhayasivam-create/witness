@@ -1,0 +1,147 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { parseLine, findFirstBreak, correctionFor, verifyCorrection, sameSolution, substitute, fText, solutionOf as solutionOfLine } from '../lib/linear.js';
+
+const ok = t => { const p = parseLine(t); assert.ok(p.ok, `${t} should parse: ${p.reason}`); return p; };
+const bad = t => { const p = parseLine(t); assert.ok(!p.ok, `${t} should be refused`); return p; };
+
+test('reads ordinary working exactly', () => {
+  const p = ok('4x + 8 = 6x - 40');
+  assert.equal(fText(p.a), '-2');
+  assert.equal(fText(p.b), '48');
+  assert.equal(p.variable, 'x');
+});
+
+test('implicit multiplication, brackets, negative and divided terms', () => {
+  ok('2(x+3)=10'); ok('3(6) + 5 = 23'); ok('-3x = 12'); ok('x/2 + 1 = 4'); ok('2x=8'); ok('x = 6');
+  assert.equal(fText(ok('2(x+3)=10').b), '-4');
+});
+
+test('decimals are exact, not floating point', () => {
+  const p = ok('0.1x = 0.3');
+  assert.equal(fText(p.a), '1/10');
+  assert.equal(fText(p.b), '-3/10');
+});
+
+test('refuses what it cannot prove', () => {
+  assert.match(bad('x^2 = 4').reason, /character/);
+  assert.match(bad('20x-6x=9+7z+28').reason, /more than one letter/);
+  assert.match(bad('2x + 3').reason, /no "="/);
+  assert.match(bad('y = kx + b').reason, /two variables/);
+  assert.match(bad('1/x = 2').reason, /denominator/);
+  assert.match(bad('3/4x = 6').reason, /two ways/);        // (3/4)x or 3/(4x)? refuse it
+  assert.match(bad('2 3 = 6').reason, /side by side/);     // a misread 23, not a product
+  assert.match(bad('x'.repeat(200) + ' = 4').reason, /too long|read as arithmetic|cannot/);
+  assert.match(bad('').reason, /empty/);
+});
+
+test('a genuine slip is caught, and the line above is named', () => {
+  const r = findFirstBreak(['3x + 5 = 20', '3x = 15', 'x = 6']);
+  assert.equal(r.verdict, 'break');
+  assert.equal(r.index, 2);            // zero-based position of the line that does not follow
+  assert.equal(r.prev.text, '3x = 15');
+  assert.equal(r.cur.text, 'x = 6');
+  assert.equal(fText(r.witness), '5');
+  assert.equal(r.prev.substitute.equal, true);
+  assert.equal(r.cur.substitute.equal, false);
+});
+
+test('working that hangs together is not called wrong', () => {
+  const r = findFirstBreak(['3x + 5 = 20', '3x = 15', 'x = 5']);
+  assert.equal(r.verdict, 'clean');
+  assert.equal(r.index, -1);
+});
+
+test('a line it cannot read is reported, never guessed at', () => {
+  const r = findFirstBreak(['3x + 5 = 20', '3x = 1S', 'x = 5']);
+  assert.equal(r.verdict, 'partial');
+  assert.equal(r.problems.length, 2);   // both pairs that touch the bad line
+  assert.ok(r.problems.every(p => p.uncheckable));
+});
+
+test('the correction it draws is the one the arithmetic gives', () => {
+  const c = correctionFor('3x = 15', 'x');
+  assert.equal(c.text, 'x = 5');
+  assert.equal(verifyCorrection('3x = 15', 'x = 5').ok, true);
+  assert.equal(verifyCorrection('3x = 15', 'x = 6').ok, false);
+  assert.equal(correctionFor('0 = 0'), null);          // nothing to solve
+  assert.equal(correctionFor('2x + 1 = 2x + 3'), null);
+});
+
+test('identities and contradictions are handled', () => {
+  assert.equal(sameSolution(parseLine('5 = 5'), parseLine('0 = 0')).same, true);
+  assert.equal(sameSolution(parseLine('4 = 5'), parseLine('0 = 1')).same, true);
+  assert.equal(sameSolution(parseLine('x = 2'), parseLine('x = 3')).same, false);
+});
+
+test('substitution is shown in real numbers', () => {
+  const s = substitute(parseLine('3x = 15'), { n: 5, d: 1 });
+  assert.equal(fText(s.left), '15');
+  assert.equal(fText(s.right), '15');
+  assert.equal(s.equal, true);
+});
+
+test('unicode minus and multiplication signs from a model are tolerated', () => {
+  ok('4x \u2212 8 = 6x \u2212 40');
+  ok('3 \u00d7 x = 15');
+});
+
+test('a leading implication arrow is read as working, not as a symbol', () => {
+  const p = ok('\u21d2 4x = 8');
+  assert.equal(p.variable, 'x');
+  assert.equal(fText(p.a), '4');
+});
+
+test('case of the letter does not split the working in two', () => {
+  const r = findFirstBreak(['3X = 15', 'x = 5']);
+  assert.equal(r.verdict, 'clean');
+});
+
+test('rounding is not called an error', () => {
+  const r = findFirstBreak(['3x = 1', 'x = 0.33']);
+  assert.equal(r.verdict, 'partial');
+  assert.match(r.problems[0].reason, /rounding/);
+});
+
+test('a real slip between whole numbers is still a break', () => {
+  const r = findFirstBreak(['3x = 15', 'x = 6']);
+  assert.equal(r.verdict, 'break');
+  assert.equal(r.index, 1);
+});
+
+test('a heading is not a step', () => {
+  const r = findFirstBreak(['Q4 solve for x', '3x + 5 = 20', '3x = 15', 'x = 5']);
+  assert.equal(r.verdict, 'clean');
+});
+
+test('random equations: the answer it gives is the answer an oracle gives', () => {
+  // Independent oracle: build a·x + b = 0 from a chosen root and check both directions.
+  for (let i = 0; i < 4000; i++) {
+    let a = 1 + Math.floor(Math.random() * 20);
+    if (Math.random() < 0.3) a = -a;
+    if (a === 0) a = 7;
+    const root = Math.floor(Math.random() * 41) - 20;
+    const b = -a * root;
+    const line = `${a === 1 ? '' : a === -1 ? '-' : a}x ${b < 0 ? '-' : '+'} ${Math.abs(b)} = 0`;
+    const p = parseLine(line);
+    assert.ok(p.ok, `${line} should parse: ${p.reason}`);
+    const s = solutionOfLine(p);
+    assert.equal(s.kind, 'one', line);
+    assert.equal(s.value.n / s.value.d, root, `${line} should solve to ${root}`);
+    // and the same root, written differently, must agree
+    const other = parseLine(`x = ${root}`);
+    assert.equal(sameSolution(p, other).same, true, `${line} vs x = ${root}`);
+  }
+});
+
+test('random pairs: differing roots are always a break, equal roots never are', () => {
+  for (let i = 0; i < 4000; i++) {
+    const a = 1 + Math.floor(Math.random() * 9);
+    const r1 = Math.floor(Math.random() * 21) - 10;
+    const r2 = Math.random() < 0.5 ? r1 : Math.floor(Math.random() * 21) - 10;
+    const l1 = `${a}x = ${a * r1}`;
+    const l2 = `x = ${r2}`;
+    const res = findFirstBreak([l1, l2]);
+    assert.equal(res.verdict, r1 === r2 ? 'clean' : 'break', `${l1} then ${l2}`);
+  }
+});
