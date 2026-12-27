@@ -1,11 +1,7 @@
 {
   "name": "witness",
-  "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Reads a student's handwritten working, proves which line does not follow, and draws the correction.",
-  "scripts": {
-    "test": "node tests/linear.test.mjs"
-  },
-  "license": "MIT"
+  "license": "MIT",
+  "scripts": { "test": "node --test" }
 }
