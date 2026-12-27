@@ -197,3 +197,31 @@ test('a line with no equals sign that is not words is reported, not dropped', ()
   assert.equal(r.verdict, 'partial');
   assert.ok(r.problems.some(p => p.index === 2), JSON.stringify(r.problems));
 });
+
+test('a decimal without a leading zero is a half, not a five', () => {
+  const p = parseLine('x = .5');
+  assert.ok(p.ok);
+  assert.equal(fText(p.b), '-1/2');            // x - 0.5 = 0
+  assert.equal(findFirstBreak(['2x = 1', 'x = .5']).verdict, 'clean');
+  assert.equal(findFirstBreak(['2x = 10', 'x = .5']).verdict, 'break');
+});
+
+test('a line that is true for every value is not a step', () => {
+  assert.equal(isStep('2(x+1) = 2x + 2'), false);
+  const r = findFirstBreak(['2(x+1) = 2x + 2', 'x = 3']);
+  assert.equal(r.verdict, 'clean', JSON.stringify(r).slice(0, 200));
+});
+
+test('a margin note after the equation is not a factor', () => {
+  assert.equal(fText(parseLine('2x + 3 = 11 (-3)').b), '-8');   // 2x = 8
+  assert.equal(fText(parseLine('x = 11 ---(1)').b), '-11');
+  assert.equal(fText(parseLine('x = 11 (2)').b), '-11');
+  assert.equal(fText(parseLine('3(x+1) = 12').b), '-9');        // a real bracket is still a factor
+});
+
+test('an arrow before a line and a tick after it are not part of the equation', () => {
+  assert.equal(fText(parseLine('=> x = 4').b), '-4');
+  assert.equal(fText(parseLine('→ x = 4').b), '-4');
+  assert.equal(fText(parseLine('x = 4 ✓').b), '-4');
+  assert.equal(findFirstBreak(['3x = 12', '=> x = 4']).verdict, 'clean');
+});

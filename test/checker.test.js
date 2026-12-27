@@ -30,7 +30,9 @@ test('the first wrong line is found, and only that one is reported', () => {
   assert.equal(step('2(x+3) = 14', '2x + 3 = 14'), 'wrong');
   assert.equal(step('-2x = 6', 'x = 3'), 'wrong');
   assert.equal(step('5x = 0', 'x = 5'), 'wrong');
-  assert.equal(step('x + 1 = x + 1', 'x = 3'), 'wrong');
+  // "x + 1 = x + 1" is true for every value, so it is not a step and cannot be a break;
+  // the reviewer's case, and the reason the old expectation here was wrong.
+  assert.equal(step('x + 1 = x + 1', 'x = 3'), 'start');
   assert.equal(step('x = 3.6', 'x = 3.5'), 'wrong');
 });
 
@@ -107,4 +109,18 @@ test('a check line is context, and a fragment is reported', () => {
   assert.equal(label('x - 6'), 'Not a whole equation, so I could not check it.');
   assert.equal(label('Q4 solve for x'), 'Not an equation, so I left it out.');
   assert.equal(label('3x = 15'), '');
+});
+
+test('a second problem in one photo is detected, not blamed on the student', () => {
+  const r = checkWorking([{ text: 'x = 4' }, { text: '3x - 1 = 8' }]);
+  assert.equal(r.bad, 1);
+  assert.equal(r.second, 1, 'the lines from the break hang together, so a new problem starts there');
+  const one = checkWorking([{ text: '3x + 5 = 20' }, { text: '3x = 15' }, { text: 'x = 6' }]);
+  assert.equal(one.bad, 2);
+  assert.equal(one.second, -1, 'a single problem is not called two');
+});
+
+test('an identity line is labelled, not numbered', () => {
+  assert.equal(label('2(x+1) = 2x + 2'), 'True whatever the letter is, so it does not move the working on.');
+  assert.equal(label('2x + 3 = 11 (-3)'), '');
 });

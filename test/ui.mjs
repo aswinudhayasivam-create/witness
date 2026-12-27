@@ -306,6 +306,29 @@ const say = page => page.evaluate(() => document.getElementById('verdict').inner
   await page.context().close();
 }
 
+// 12. on a phone the correction table keeps its labels
+{
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+  const page = await ctx.newPage();
+  page.on('pageerror', e => problems.push(`phone table: ${e.message}`));
+  page.on('console', m => { if (m.type() === 'error') problems.push(`phone table: ${m.text()}`); });
+  await page.route('**/api/analyze', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(PAYLOADS.break) }));
+  await page.goto('http://127.0.0.1:8099/', { waitUntil: 'networkidle' });
+  await page.click('#sample');
+  await page.waitForSelector('body[data-state="break"]', { timeout: 20000 });
+  await page.waitForTimeout(800);
+  const heads = await page.evaluate(() => {
+    const h = document.querySelector('.steps .heads');
+    const box = h.getBoundingClientRect();
+    return { text: h.innerText.replace(/\s+/g, ' ').trim(), shown: getComputedStyle(h).display !== 'none', height: box.height };
+  });
+  assert.equal(heads.shown, true, 'the column labels must not disappear on a phone');
+  assert.ok(heads.height > 0);
+  assert.match(heads.text, /correction/i, heads.text);
+  await page.screenshot({ path: 'shots/phone-table.png', fullPage: true });
+  await page.context().close();
+}
+
 await browser.close();
 server.close();
 console.log(problems.length ? 'PROBLEMS:\n' + problems.join('\n') : 'no console or page errors');
