@@ -136,7 +136,7 @@ button:focus-visible{outline:3px solid var(--body);outline-offset:3px}
 .sample[hidden]{display:none}
 .note{margin:2px 0 0;font-size:16px;line-height:1.4;color:var(--muted)}
 .privacy{max-width:34ch;margin:14px auto 0;font-size:14px;line-height:1.45;color:var(--muted);text-align:center}
-@media (max-width:640px){.privacy{font-size:13px;max-width:30ch}}
+@media (max-width:640px){.privacy{font-size:14px;max-width:32ch}}
 #read b{outline:none;border-bottom:1px solid transparent;min-width:2ch;display:inline-block;cursor:text;-webkit-user-select:text;user-select:text;-webkit-tap-highlight-color:transparent}
 #read b:hover{border-bottom-color:var(--rule)}
 #read b:focus{border-bottom-color:var(--second);background:#FFFDF7}
