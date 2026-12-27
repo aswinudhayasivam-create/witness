@@ -42,6 +42,8 @@ function tokenise(src) {
       while (j < s.length && /[0-9]/.test(s[j])) whole += s[j++];
       if (s[j] === '.') { j++; while (j < s.length && /[0-9]/.test(s[j])) dec += s[j++]; }
       if (!whole && !dec) return { error: 'a stray dot' };
+      // "2.x" could be question 2, or 2 times x. Refuse it rather than guess.
+      if (s[j - 1] === '.' && /[0-9a-zA-Z(]/.test(s.slice(j).trim()[0] ?? '')) return { error: 'a dot that could be a question number' };
       out.push({ t: 'num', n: Number((whole || '0') + dec), d: Math.pow(10, dec.length), places: dec.length });
       i = j; continue;
     }
@@ -67,6 +69,15 @@ function parseExpr(tk, pos, vars) {
   }
   return { value: acc, pos };
 }
+// Where the bracket opened at pos is closed.
+function closing(tk, pos) {
+  let depth = 0;
+  for (let i = pos; i < tk.length; i++) {
+    if (tk[i].t === '(') depth += 1;
+    else if (tk[i].t === ')' && --depth === 0) return i;
+  }
+  return -1;
+}
 function parseTerm(tk, pos, vars) {
   let left = parseFactor(tk, pos, vars);
   if (left.error) return left;
@@ -80,6 +91,10 @@ function parseTerm(tk, pos, vars) {
     }
     const right = parseFactor(tk, pos + 1, vars);
     if (right.error) return right;
+    // 12/(2)(3) could be 12/6 or 6 times 3. The same rule: refuse it.
+    if (op === '/' && tk[pos + 1]?.t === '(' && right.pos !== closing(tk, pos + 1) + 1) {
+      return { error: 'a division that could be read two ways, such as 12/(2)(3)' };
+    }
     if (op === '/') divided = true;
     if (op === '*') {
       if (!fIsZero(acc.a) && !fIsZero(right.value.a)) return { error: 'two variables multiplied together' };
@@ -137,18 +152,32 @@ export function parseLine(text) {
 }
 // An arrow before the line, a tick after it, or a bracketed aside in the margin: none of
 // these is part of the equation, and all of them used to change what the line said.
-const LEAD = /^\s*(?:(?:q|question)\s*\.?\s*\d{1,3}[a-h]?\s*(?:[).:]\s*|\s)|(?:\(?\d{1,3}[a-h]?\)|\([a-h]\))\s*|(?:=>|⇒|→|∴)\s*)+/i;
+// "2. " needs its space, or 2.5x would lose its 2. "(2)" needs one too, or (2)x would lose its factor.
+const LEAD = /^\s*(?:(?:q|question)\s*\.?\s*\d{1,3}[a-h]?\s*(?:[).:]\s*|\s)|\d{1,3}\.\s+|\d{1,3}[a-h]?\)\s*|\(\d{1,3}[a-h]?\)\s+(?![+*\/=])|\(?(?:[a-h]|i{1,3}|iv|vi{0,3})\)\s*(?![+*\/=])|(?:=>|⇒|→|∴)\s*)+/i;
 export const withoutLead = text => String(text ?? '').replace(LEAD, '').trim();
 function clean(raw) {
   let t = withoutLead(raw);
   t = t.replace(/^(?:=>|->|→|⇒|∴)\s*/, '');
   t = t.replace(/[\s.,;]*[✓✔√]+\s*$/, '');
-  const aside = /\s*[-–—]*\s*\([^()=a-zA-Z]*\)\s*$/;
-  if (aside.test(t)) {
-    const cut = t.replace(aside, '').trim();
-    if (cut.includes('=')) t = cut;
-  }
-  return t;
+  return t.replace(ASIDE, '$1').trim();
+}
+// A side note needs a gap before it and no operator: "11 (-3)" is a note, "3(5)" and "10 - (-3)" are sums.
+const ASIDE = /(=.*[^\s+\-*\/=(×÷·−–—])\s+(?:[-–—]{2,}\s*)?\([^()=a-zA-Z]*\)\s*$/;
+
+// The other honest ways to read a line whose label or side note could be part of the sum.
+function otherReadings(text, same) {
+  const t = String(text ?? ''), out = [];
+  if (ASIDE.test(t)) out.push(t.replace(/\s+\(([^()]*)\)\s*$/, '($1)'));          // 4 (3) as 4 times 3
+  if (/^\s*\(\d{1,3}\)\s+/.test(t)) out.push(t.replace(/\)\s+/, ')'));          // (2) x as 2 times x
+  if (!same && /^\s*[1-9]\d?\.\d/.test(t)) out.push(t.replace(/^\s*\d{1,2}\./, ''));   // 1.3x as question 1, 3x
+  return out.map(parseLine).filter(p => p.ok);
+}
+// Is the verdict only as good as our choice of reading? Then it is not proved.
+function readingDecides(prevText, curText, prev, cur, same) {
+  const signedNote = t => /\(\s*[-+−÷×*\/][^()]*\)\s*$/.test(t);              // "(-3)": plainly a working note
+  const ps = [prev, ...otherReadings(prevText, same)], cs = [cur, ...otherReadings(curText, same)];
+  if (same && (signedNote(prevText) || signedNote(curText))) return false;
+  return ps.some(p => cs.some(c => { const r = sameSolution(p, c); return r.checkable && r.same !== same; }));
 }
 function parseLineInner(text) {
   let raw = clean(text);
@@ -232,7 +261,10 @@ export function walk(lines) {
     if (kinds[i] === 'fragment' || kinds[i] === 'falsecheck') {
       // Arithmetic that is not a whole equation is reported, never quietly skipped. It is not
       // a step, so the next step is still compared with the last real one.
-      const why = kinds[i] === 'falsecheck'
+      const above = prevIdx >= 0 ? solutionOf(parsed[prevIdx]) : null;
+      const why = kinds[i] === 'falsecheck' && above?.kind === 'none'
+        ? 'no value satisfies the line above it either, so there is no number to test'
+        : kinds[i] === 'falsecheck'
         ? 'it is a check that does not come out true, so I could not tell which line is wrong'
         : 'it is not a whole equation, so I could not check it';
       results.push({ line: i + 1, from: 0, verdict: 'unchecked', why });
@@ -250,8 +282,9 @@ export function walk(lines) {
 
     const prev = parsed[prevIdx];
     const base = { line: i + 1, from: prevIdx + 1 };
+    try {
     if (!prev.ok) {
-      const why = `the line above it could not be read`;
+      const why = `the line above it could not be checked`;
       results.push({ ...base, verdict: 'unchecked', why });
       problems.push({ index: i, uncheckable: true, reason: why });
       prevIdx = i; continue;
@@ -282,6 +315,12 @@ export function walk(lines) {
       problems.push({ index: i, uncheckable: true, reason: cmp.reason });
       prevIdx = i; continue;
     }
+    if (readingDecides(textOf(lines[prevIdx]), textOf(lines[i]), prev, cur, cmp.same)) {
+      const why = 'a number at the edge of the line could be a label, a side note or part of the sum';
+      results.push({ ...base, verdict: 'unchecked', why });
+      problems.push({ index: i, uncheckable: true, reason: why });
+      prevIdx = i; continue;
+    }
     const witness = cmp.prev.kind === 'one' ? cmp.prev.value : (cmp.cur.kind === 'one' ? cmp.cur.value : null);
     const before = witness ? substitute(prev, witness) : null;
     const after = witness ? substitute(cur, witness) : null;
@@ -307,6 +346,14 @@ export function walk(lines) {
     }
     results.push({ ...base, verdict: 'agrees', name, value: witness, before, after });
     prevIdx = i;
+    } catch (e) {
+      // The lines parse, but comparing them needs numbers too big to hold exactly.
+      if (!(e instanceof TooBig)) throw e;
+      const why = 'its numbers are too large for this check to stay exact';
+      results.push({ ...base, verdict: 'unchecked', why });
+      problems.push({ index: i, uncheckable: true, reason: why });
+      prevIdx = i;
+    }
   }
 
   return { results, bad, breakInfo, problems, parsed, notes };
