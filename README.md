@@ -79,7 +79,7 @@ If the page reports that the handwriting reader is not working, check the functi
 npm test
 ```
 
-62 tests, no key and no network needed: the engine (24), the box normaliser (11), the server function with a stubbed model (16, including the retry and the single-line placement), and the interface's contract (11, including 5,000 randomised steps).
+72 tests, no key and no network needed: the engine (31), the box normaliser (11), the server function with a stubbed model (17, including the retry, the scale rules and the single-line placement), and the interface's contract (13, including 5,000 randomised steps).
 
 The page itself is tested with Playwright at 1440 and 390 pixels wide, against a stubbed reader:
 
