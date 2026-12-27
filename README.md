@@ -34,7 +34,7 @@ The two halves are deliberately split, and the rest of the design follows from t
 
 | Layer | What it is |
 | --- | --- |
-| Page | Plain HTML, CSS and JavaScript. No framework, no build step. |
+| Page | Plain HTML, CSS and JavaScript. No framework, no build step. The served build is `public/`; `public/checker.js` is a thin adapter over `lib/linear.js`, so the rules that are tested are the rules that run. |
 | Server | One serverless function on Vercel (Node). It holds the API key, builds the request and validates the model's JSON. |
 | Model | Google Gemini, `gemini-3.5-flash-lite` by default, set with `MODEL_NAME`. Used for transcription only. |
 | Checker | `lib/linear.js`, a plain ES module with exact fraction arithmetic, running in the browser. No dependency. |
