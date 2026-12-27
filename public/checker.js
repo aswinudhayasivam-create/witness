@@ -104,6 +104,12 @@ export function advice(before, after) {
   // A fractional coefficient is cleared by multiplying, not by dividing by the fraction.
   if (k && m && Number(k.d) !== 1) return `Multiply both sides by ${show({ n: k.d, d: k.n })}.`;
   if (k && m) return `Divide both sides by ${show(over(k, m))}.`;
+  // A constant sitting beside the x term: it is cleared by undoing it on both sides. This is the
+  // commonest first step, and naming it is what makes the slip sentence beside it agree.
+  const b = p.left.b;
+  if (!zero(b) && zero(q.left.b) && same(p.left.a, q.left.a)) {
+    return Number(b.n) > 0 ? `Subtract ${show(b)} from both sides.` : `Add ${show({ n: -b.n, d: b.d })} to both sides.`;
+  }
   if (m) return `Get ${q.name} on one side and the numbers on the other.`;
   return 'Work out each side fully before moving anything.';
 }
@@ -124,7 +130,13 @@ export function slip(before, after) {
   if (c && is(a + c, 0, 0, d - b)) return `The ${x} term was moved across the equals sign without changing its sign.`;
   if (!b && !c && a !== 1 && a) {
     if (is(1, 0, 0, d - a)) return `${show(p.left.a)} was subtracted, but ${show(p.left.a)}${x} means ${show(p.left.a)} times ${x}, so divide.`;
-    if (is(1, 0, 0, d * a)) return `Both sides should be divided by ${show(p.left.a)}, not multiplied.`;
+    // The student multiplied where they should have divided. Say what they did and what to do
+    // instead, in the same words as the correction table, so the two never disagree.
+    if (is(1, 0, 0, d * a)) {
+      const fix = advice(before, after).replace(/\.$/, '');
+      const instead = fix ? `; instead, ${fix[0].toLowerCase()}${fix.slice(1)}` : ', not multiplied';
+      return `Both sides were multiplied by ${show(p.left.a)}${instead}.`;
+    }
     if (d && is(1, 0, 0, -d / a)) return `The size is right but the sign is wrong.`;
     if (d && is(1, 0, 0, a / d)) return `The division is upside down.`;
   }
