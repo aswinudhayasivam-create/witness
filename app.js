@@ -1,10 +1,10 @@
-import { findFirstBreak, correctionFor, verifyCorrection, parseLine, substitute, fText } from './lib/linear.js';
+import { findFirstBreak, correctionFor, verifyCorrection, parseLine, substitute, fText, isNote } from './lib/linear.js';
 
 const $ = s => document.querySelector(s);
 const MAX_EDGE = 1400;
 const QUALITY = 0.82;
 
-const state = { dataUrl: null, base64: null, mimeType: 'image/jpeg', lines: [], analysis: null, board: null, checked: false };
+const state = { dataUrl: null, base64: null, mimeType: 'image/jpeg', width: 0, height: 0, lines: [], analysis: null, board: null, checked: false };
 let editTimer = null;
 
 /* ---------- tabs ---------- */
@@ -49,6 +49,7 @@ async function acceptImage(dataUrl, sourceLabel) {
     $('#readError').hidden = true;
     const small = await shrink(dataUrl);
     state.dataUrl = small.dataUrl; state.base64 = small.base64; state.mimeType = 'image/jpeg';
+    state.width = small.width; state.height = small.height;
     $('#paper').src = small.dataUrl;
     $('#shot').hidden = false;
     $('#drop').hidden = true;
@@ -78,7 +79,7 @@ async function analyse() {
     const res = await fetch('/api/analyze', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ image: state.base64, mimeType: state.mimeType }),
+      body: JSON.stringify({ image: state.base64, mimeType: state.mimeType, width: state.width, height: state.height }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || `The reading service answered ${res.status}.`);
@@ -99,16 +100,34 @@ async function analyse() {
   }
 }
 
+// A heading is not a step. Numbers count only the lines the checker will actually
+// treat as equations, so the number on screen matches the number in the verdict,
+// on the photo's caption and on the whiteboard.
+function stepNumbers() {
+  const out = [];
+  let n = 0;
+  for (const line of state.lines) out.push(isNote(line.text) ? null : ++n);
+  return out;
+}
+function previousStep(i) {
+  for (let j = i - 1; j >= 0; j--) if (!isNote(state.lines[j].text)) return j;
+  return -1;
+}
+
 function renderLines() {
   const list = $('#lineList');
   list.innerHTML = '';
+  const nums = stepNumbers();
   state.lines.forEach((line, i) => {
     const li = document.createElement('li');
-    li.className = 'line';
-    const n = document.createElement('span'); n.className = 'n'; n.textContent = i + 1;
+    const note = nums[i] === null;
+    li.className = 'line' + (note ? ' context' : '');
+    const n = document.createElement('span'); n.className = 'n';
+    n.textContent = note ? '·' : String(nums[i]);
+    if (note) n.title = 'A heading, not a step: it is not numbered and not checked';
     const input = document.createElement('input');
     input.type = 'text'; input.value = line.text; input.spellcheck = false;
-    input.setAttribute('aria-label', `Line ${i + 1}, as read from your photo`);
+    input.setAttribute('aria-label', note ? 'A heading, not a step' : `Line ${nums[i]}, as read from your photo`);
     input.addEventListener('input', () => {
       state.lines[i].text = input.value;
       li.classList.remove('flagged');
@@ -125,8 +144,9 @@ function renderLines() {
     }
     list.append(li);
   });
+  const steps = nums.filter(v => v !== null).length;
   $('#readingHead').textContent = 'This is what I read';
-  $('#readingNote').textContent = `${state.lines.length} line${state.lines.length === 1 ? '' : 's'}. Fix anything I got wrong. The check below reads these lines, not the photo, and updates as you type.`;
+  $('#readingNote').textContent = `${steps} line${steps === 1 ? '' : 's'} of working${steps === state.lines.length ? '' : ` and ${state.lines.length - steps} heading`}. Fix anything I got wrong. The check below reads these lines, not the photo, and updates as you type.`;
   $('#readError').hidden = true;
 }
 
@@ -155,8 +175,10 @@ function renderVerdict(result, texts) {
   v.innerHTML = '';
 
   if (result.verdict === 'break') {
-    const badIdx = result.index + 1;      // 1-based, for people
-    const prevIdx = result.index;          // 1-based number of the line above
+    const nums = stepNumbers();
+    const prevArray = previousStep(result.index);
+    const badIdx = nums[result.index];            // the number the student would count to
+    const prevIdx = prevArray >= 0 ? nums[prevArray] : 0;
     const card = el('div', 'card bad');
     card.append(
       el('p', 'kicker', 'The check proved a break'),
@@ -262,7 +284,7 @@ function drawBreak(result, texts) {
     c.style.transition = 'stroke-dashoffset 900ms ease-out';
     c.setAttribute('stroke-dashoffset', '0');
   });
-  $('#shotCaption').textContent = `Circled on your photo: line ${result.index + 1}.`;
+  $('#shotCaption').textContent = `Circled on your photo: line ${stepNumbers()[result.index]}.`;
 }
 
 /* ---------- the whiteboard ---------- */
