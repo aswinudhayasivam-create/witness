@@ -137,8 +137,10 @@ export function parseLine(text) {
 }
 // An arrow before the line, a tick after it, or a bracketed aside in the margin: none of
 // these is part of the equation, and all of them used to change what the line said.
+const LEAD = /^\s*(?:(?:q|question)\s*\.?\s*\d{1,3}[a-h]?\s*(?:[).:]\s*|\s)|(?:\(?\d{1,3}[a-h]?\)|\([a-h]\))\s*|(?:=>|⇒|→|∴)\s*)+/i;
+export const withoutLead = text => String(text ?? '').replace(LEAD, '').trim();
 function clean(raw) {
-  let t = String(raw ?? '').trim();
+  let t = withoutLead(raw);
   t = t.replace(/^(?:=>|->|→|⇒|∴)\s*/, '');
   t = t.replace(/[\s.,;]*[✓✔√]+\s*$/, '');
   const aside = /\s*[-–—]*\s*\([^()=a-zA-Z]*\)\s*$/;
@@ -218,7 +220,9 @@ export function substitute(p, value) {
 // Every line gets a verdict; the first break is reported separately.
 export function walk(lines) {
   const parsed = lines.map(l => parseAny(l));
-  const kinds = lines.map(l => kindOf(textOf(l)));
+  const kinds = lines.map(l => (l && typeof l === 'object' && l.readable === false && !String(l.text ?? '').trim()
+    ? 'unreadable'
+    : kindOf(textOf(l))));
   const notes = kinds.map(k => k === 'note' || k === 'check' || k === 'identity');   // context, not working
   const results = [];
   const problems = [];
@@ -283,7 +287,7 @@ export function walk(lines) {
     const after = witness ? substitute(cur, witness) : null;
     const name = prev.variable || cur.variable || 'x';
     if (!cmp.same) {
-      if (mayBeRounding(prev, cur, cmp)) {
+      if (mayBeRounding(prev, cur, cmp, textOf(lines[i]))) {
         const why = 'its decimals are close enough that this may only be rounding';
         results.push({ ...base, verdict: 'unchecked', why });
         problems.push({ index: i, uncheckable: true, reason: why });
@@ -326,6 +330,9 @@ export function findFirstBreak(lines) {
 // A line is a step when the checker can compare it with the step above:
 // not a heading, and not a statement that is true for every value (a check).
 export function isStep(text) {
+  // A line the reader could not make out is still a line of working: it is numbered and reported,
+  // never silently dropped, or the step either side of it would be judged across a gap.
+  if (text && typeof text === 'object' && text.readable === false && !String(text.text ?? '').trim()) return true;
   const k = kindOf(text);
   return k === 'step' || k === 'unreadable';
 }
@@ -371,7 +378,26 @@ export function isNote(text) {
 // Two lines can disagree by an amount that is smaller than the last decimal place
 // either of them was written to. That is rounding, not a broken step, and this
 // check must not accuse a student of an error it cannot prove.
-function mayBeRounding(prev, cur, cmp) {
+// Would nudging one decimal on this line by a single unit in its last place explain the gap?
+// A rounded answer has to be allowed for, or the page accuses a student of rounding correctly.
+function oneDecimalExplainsIt(text, cur, root) {
+  const miss = p => fAdd(fMul(p.a, root), p.b);
+  const off = miss(cur);
+  for (const m of String(text).matchAll(/\d*\.\d+/g)) {
+    const places = m[0].split('.')[1].length;
+    const up = (Number(m[0].replace('.', '')) + 1).toString().padStart(places + 1, '0');
+    const nudged = parseLine(`${text.slice(0, m.index)}${up.slice(0, -places)}.${up.slice(-places)}${text.slice(m.index + m[0].length)}`);
+    if (!nudged.ok) continue;
+    const moved = fSub(miss(nudged), off);
+    if (fIsZero(moved)) continue;
+    const units = fDiv(off, moved);
+    if (units.d !== 1 && Math.abs(units.n) < units.d) return true;
+  }
+  return false;
+}
+
+function mayBeRounding(prev, cur, cmp, curText = '') {
+  if (cmp.prev.kind === 'one' && oneDecimalExplainsIt(curText, cur, cmp.prev.value)) return true;
   if (cmp.prev.kind !== 'one' || cmp.cur.kind !== 'one') return false;
   const places = [prev.places, cur.places].filter(p => typeof p === 'number' && p > 0);
   if (!places.length) return false;                       // no decimal point on either line: nothing to allow for
