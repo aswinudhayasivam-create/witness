@@ -1,18 +1,18 @@
 # Witness
 
-A tool for teachers and tutors. Photograph a student's handwritten working: Witness finds every line that does not follow from the one above it, circles each on the photo, and shows the steps that should be there. Live at **https://witness-aswinudhayasivam-create.vercel.app**. Demo video: **https://youtu.be/TYdr-RwUefY**.
+A tool for teachers and tutors. Photograph a student's handwritten working: Witness finds the lines that do not follow from the one above it, circles each on the photo, and shows the steps that should be there. Live at **https://witness-aswinudhayasivam-create.vercel.app**. Demo video: **https://youtu.be/TYdr-RwUefY**.
 
-![The break state: the third line is circled on the photo, and the correction is drawn beside it](docs/break.png)
+![The break state on the live app: line 2 is circled on a real handwritten page, and the slip is named](docs/break.png)
 
 ![The start: a photo, the sample, and the privacy warning](docs/idle.png)
 
-![Two mistakes in one piece of working: both are proved, each with its own line, slip and correction](docs/two-mistakes.png)
+Both screenshots are captures of the live app running its bundled sample; nothing in them is staged.
 
-It checks one linear equation per photo, in one letter, with no powers, and it only ever states what it can prove.
+It checks one linear equation per photo, in one letter, with no powers. Where it cannot check a line it says so and circles nothing, rather than guessing.
 
 ## Why it exists
 
-A wrong answer tells a student that something went wrong, not where. A tutor's "look at line three" costs a tutor. Existing checkers ask students to type their working, which loses the thing they actually want checked: the paper in front of them, in their own handwriting.
+A wrong answer tells a student that something went wrong, not where. A tutor's "look at line three" costs a tutor. Most checkers ask for the working to be typed in, which loses the thing a teacher actually wants looked at: the paper itself, in the student's own handwriting.
 
 Witness reads the photo and then checks the working the way a careful person would: it works out the value that balances one line, puts that same value into the next line, and sees whether it still balances. If it does not, the line is wrong, and that is a fact about arithmetic rather than an opinion.
 
@@ -34,9 +34,9 @@ The verdict comes from `public/lib/linear.js`, which parses each line as a one-v
 
 ## Using it
 
-1. Photograph the working. The photo never leaves the browser at full size: it is turned the right way up, shrunk to 1600px and re-encoded as JPEG before it is sent.
+1. Photograph the working. The photo is turned the right way up and re-encoded as JPEG in the browser; if it is larger than 1600px on its longest side it is shrunk to that first. It is then sent to the server, so a photo already under 1600px goes at its original size.
 2. Confirm the reading. Every line the model returned is listed, in order, and each one can be corrected by typing. The check re-runs a moment after you stop typing, so fixing one misread character is cheaper than re-photographing the page.
-3. Read the verdict. A heading or a side note is treated as context: it is listed, left unnumbered, and skipped by the checker. Equations are numbered consecutively, so a note in the middle of the working does not shift the numbers.
+3. Read the verdict. A heading, or a note in brackets at the end of a line such as `(+3)`, is treated as context: the heading is listed and left unnumbered, and the bracketed note is set aside before the line is read. Equations are numbered consecutively, so a note in the middle of the working does not shift the numbers.
 
 There is a bundled sample, a real handwritten page cropped to one problem ("or try the sample" under the photo button). It goes through the same path as a real upload, except that it runs the check on the click, since there is nothing to confirm in a page the app ships itself.
 
@@ -54,7 +54,7 @@ api/analyze.js         the only server code: photo in, lines out
 - **What counts as a step.** A line is a step only when it is an equation in the letter. A line with no letter in it, such as `3(5) + 5 = 20`, is a check: it confirms the step above, it is left out of the numbering, and the next line is compared with the last real step rather than with the check. A check that does not come out true is reported as something the app could not resolve, never circled. Arithmetic that is not a whole equation, such as `x - 6`, is reported as not checkable instead of quietly disappearing.
 - **Brackets.** A bracket is expanded before anything is compared, so `4(x + 2)` is `4x + 8` and `3(x - 2)` is `3x - 6`; nested brackets, a minus in front and a bracket divided by a number all work. `4(x + 2) = 20` followed by `4x + 2 = 20` is therefore a proved break, and the page names the slip. A bracket the parser cannot expand, such as `x(x + 1)` or `2x(x + 1)`, is refused rather than guessed.
 - **Engine.** Each line is parsed into a linear equation with exact fractions (no floating point), so `3x = 15` and `x = 5` are compared exactly. A line that cannot be parsed is reported as unchecked, never as wrong. When a break is proved, the correction is generated by code too: clear fractions, gather letters on one side, then the value, with every generated line re-checked against the one before it.
-- **Positions.** The model is asked for a box as four named fractions (`x1, y1, x2, y2`), because a bare four-number array can be transposed and nothing in it says which way round it is. Replies still arrive in two scales, so there are three rules and no others: every value between 0 and 1 is a fraction and is used as it is; any value above 1 with everything at 1000 or below is a 0..1000 grid, and every value is divided by 1000; anything else is refused. The image size is never used to scale a box, which is what once turned a correct 0.601 into 0.791 on a 760-pixel-tall page. A box that is out of order, or taller than it is wide, is refused too: a refused box means no circle and the honest message, never a guess. Asking one model call for the boxes of every line at once is the least reliable part of the pipeline, so there is a second, targeted call: when the checker proves a break and the line it proved wrong has no usable box, the app asks once more about that single line, by its text, with the image size supplied. One line, two attempts at most (the second asks for a 0..1000 grid instead of fractions), and only ever for the line that was proved wrong. If that also comes back unusable, nothing is circled and the page says it could not place the line.
+- **Positions.** The model is asked for a box as four named fractions (`x1, y1, x2, y2`), because a bare four-number array can be transposed and nothing in it says which way round it is. Replies still arrive in two scales, so there are three rules and no others: every value between 0 and 1 is a fraction and is used as it is; any value above 1 with everything at 1000 or below is a 0..1000 grid, and every value is divided by 1000; anything else is refused. The image size is never used to scale a box, which is what once turned a correct 0.601 into 0.791 on a 760-pixel-tall page. A box that is out of order, or taller than it is wide, is refused too: a refused box means no circle and the honest message, never a guess. Asking one model call for the boxes of every line at once is the least reliable part of the pipeline, so there is a second, targeted call: when the checker proves a break and the line it proved wrong has no usable box, the app asks once more about that single line, by its text, with the image size supplied. One line, two attempts at most (the second repeats the request with a firmer reminder about the named fields), and only ever for the line that was proved wrong. If that also comes back unusable, nothing is circled and the page says it could not place the line.
 - **Server.** One serverless function sends the image to Gemini with a response schema and returns the reading. It holds no rules and no secrets in the repository: the key comes from an environment variable. If the service is busy (`429`, `5xx`) or the connection drops, it makes one more attempt after a short pause with a shorter timeout; a permanent refusal is not retried, and the page keeps its Try again button for the case where both attempts fail.
 
 ## Run it locally
@@ -82,7 +82,7 @@ If the page reports that the handwriting reader is not working, check the functi
 npm test
 ```
 
-91 tests, no key and no network needed: the engine, the box normaliser, the server function with a stubbed model, the interface's contract (including 5,000 randomised steps), fifteen cases taken from an outside audit of the live app, and the bracket and two-mistake cases added afterwards.
+93 tests, no key and no network needed: the engine, the box normaliser, the server function with a stubbed model, the interface's contract (including 5,000 randomised steps), fifteen cases taken from an outside audit of the live app, and the bracket and two-mistake cases added afterwards.
 
 The page itself is tested with Playwright at 1440 and 390 pixels wide, against a stubbed reader:
 
