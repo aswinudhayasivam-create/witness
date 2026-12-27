@@ -79,10 +79,32 @@ test('a misconception is named only when the wrong rule gives exactly that line'
   assert.match(slip('5x = 2x + 9', '7x = 9'), /The x term/);
   assert.match(slip('2(x+3) = 10', '2x + 3 = 10'), /not by the other number/);
   assert.match(slip('3x = 15', 'x = 12'), /subtracted/);
-  assert.match(slip('3x = 15', 'x = 45'), /not multiplied/);
+  assert.match(slip('3x = 15', 'x = 45'), /multiplied by 3; instead, divide both sides by 3/);
   assert.match(slip('-3x = 12', 'x = 4'), /sign is wrong/);
   assert.equal(slip('3x = 15', 'x = 6'), '');
 });
+test('the slip sentence names the same action as the correction beside it', async () => {
+  const { slip, advice } = await import('../public/checker.js');
+  // Multiplying where the answer needs dividing. The sentence must not describe the inverse of
+  // the fix printed in the table next to it.
+  const frac = slip('x/3 = 5', 'x = 5/3');
+  assert.equal(frac, 'Both sides were multiplied by 1/3; instead, multiply both sides by 3.');
+  assert.doesNotMatch(frac, /divided by 1\/3/);
+  assert.equal(advice('x/3 = 5', 'x = 5/3'), 'Multiply both sides by 3.');
+  assert.equal(slip('x/4 = 2', 'x = 1/2'), 'Both sides were multiplied by 1/4; instead, multiply both sides by 4.');
+  assert.equal(slip('4x = 12', 'x = 48'), 'Both sides were multiplied by 4; instead, divide both sides by 4.');
+  assert.equal(advice('4x = 12', 'x = 48'), 'Divide both sides by 4.');
+  // A whole number subtracted instead of divided: the sentence says divide, and the table does too.
+  assert.match(slip('4x = 12', 'x = 8'), /so divide/);
+  assert.equal(advice('4x = 12', 'x = 8'), 'Divide both sides by 4.');
+  // A constant moved without changing its sign: the table names the move it should have been.
+  assert.equal(advice('4x + 3 = 9', '4x = 12'), 'Subtract 3 from both sides.');
+  assert.match(slip('4x + 3 = 9', '4x = 12'), /without changing its sign/);
+  assert.equal(advice('4x - 3 = 9', '4x = 6'), 'Add 3 to both sides.');
+  assert.match(slip('4x - 3 = 9', '4x = 6'), /without changing its sign/);
+  assert.equal(advice('2x - 5 = 7', '2x = 2'), 'Add 5 to both sides.');
+});
+
 test('another site cannot spend the key, and one visitor is slowed', async () => {
   process.env.MODEL_API_KEY = 'k';
   const h = (await import('../api/analyze.js')).default;
@@ -135,4 +157,22 @@ test('a fractional coefficient is cleared by multiplying', () => {
   assert.equal(advice('x/3 = 5', 'x = 5/3'), 'Multiply both sides by 3.');
   assert.equal(advice('x/3 = 5', 'x = 15'), 'Multiply both sides by 3.');
   assert.equal(advice('3x = 15', 'x = 5'), 'Divide both sides by 3.');
+});
+
+test('a margin note without brackets is set aside, and real arithmetic is kept', () => {
+  assert.equal(verdict('4x - 3 = 9 +3', '4x = 12 /4', 'x = 3'), 'sound');
+  assert.equal(verdict('4x = 12 / 4', 'x = 3'), 'sound');
+  assert.equal(verdict('4x = 12 ×2', 'x = 3'), 'sound');
+  assert.equal(verdict('4x = 12 -5', 'x = 3'), 'sound');
+  assert.equal(verdict('x/3 = 4 /3', 'x = 12'), 'sound');
+  assert.equal(verdict('x = 3 + 5', 'x = 8'), 'sound');            // arithmetic, not a note
+  assert.equal(verdict('x - 5 = 3', 'x = 3 + 5'), 'sound');
+  assert.equal(verdict('4x - 3 = 9 +3', '4x = 12 /4', 'x = 4'), 'break 3');   // a real slip is still caught
+});
+
+test('a box is line-shaped in the photo pixels, not in fractions', async () => {
+  // a short wide line low on a 1000x400 landscape photo: 0.5 wide, 0.06 tall in fractions
+  const { normaliseBox } = await import('../public/lib/boxes.js');
+  const b = normaliseBox({ x1: 0.1, y1: 0.6, x2: 0.6, y2: 0.66 }, 1000, 400);
+  assert.ok(b, 'a wide short line must not be refused');
 });
