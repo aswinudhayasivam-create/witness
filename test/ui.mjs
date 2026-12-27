@@ -88,6 +88,107 @@ for (const [name, viewport] of [['desktop', { width: 1440, height: 900 }], ['pho
     await ctx.close();
   }
 }
+// ── the edge paths, one at a time, on a desktop viewport ──
+async function open(payload, { status = 200, body, onRequest } = {}) {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+  const page = await ctx.newPage();
+  page.on('pageerror', e => problems.push(`edge: ${e.message}`));
+  // a deliberate failure status logs its own browser error; that one is expected
+  page.on('console', m => { if (m.type() === 'error' && status === 200) problems.push(`edge: ${m.text()}`); });
+  await page.route('**/api/analyze', async route => {
+    const sent = JSON.parse(route.request().postData() || '{}');
+    if (onRequest) await onRequest(sent, page);
+    const out = typeof body === 'function' ? body(sent) : body ?? JSON.stringify(payload);
+    await route.fulfill({ status, contentType: 'application/json', body: out });
+  });
+  await page.goto('http://127.0.0.1:8099/', { waitUntil: 'networkidle' });
+  return page;
+}
+const say = page => page.evaluate(() => document.getElementById('verdict').innerText);
+
+// 1. pixel boxes: the page must tell the server the image size, and the circle must still land
+{
+  const page = await open(null, {
+    onRequest: async sent => {
+      assert.ok(sent.width > 1 && sent.height > 1, `the request must carry the image size, got ${sent.width}x${sent.height}`);
+      assert.equal(sent.mimeType, 'image/jpeg');
+    },
+    // the server hands the page fractions, whatever units the model answered in
+    body: JSON.stringify(PAYLOADS.break),
+  });
+  await page.click('#sample');
+  await page.waitForSelector('body[data-state="ready"]');
+  await page.click('#go');
+  await page.waitForSelector('body[data-state="break"]', { timeout: 20000 });
+  await page.waitForTimeout(3200);
+  assert.ok(await rings(page) > 0, 'a normalised box must still be circled');
+  assert.match(await page.evaluate(() => document.getElementById('title').textContent), /Line 3 does not follow/);
+  await page.screenshot({ path: 'shots/edge-pixels.png', fullPage: true });
+  await page.context().close();
+}
+
+// 2. a break the model could not place: still a verdict, no circle, and it says so
+{
+  const page = await open({ hypothesis: '', lines: [
+    { text: '3x + 5 = 20', readable: true, box: box(0.2) },
+    { text: '3x = 15', readable: true, box: box(0.4) },
+    { text: 'x = 6', readable: true, box: null },
+  ] });
+  await page.click('#sample');
+  await page.waitForSelector('body[data-state="ready"]');
+  await page.click('#go');
+  await page.waitForSelector('body[data-state="break"]', { timeout: 20000 });
+  await page.waitForTimeout(600);
+  assert.equal(await rings(page), 0, 'no box, no circle');
+  assert.match(await say(page), /couldn.t place this line/, 'it must admit it cannot place the line');
+  await page.context().close();
+}
+
+// 3. the reader fails: the page must say what happened and stay usable
+{
+  const page = await open(null, { status: 500, body: JSON.stringify({ error: 'The free reading quota is used up for now. Try again in a minute.' }) });
+  await page.click('#sample');
+  await page.waitForSelector('body[data-state="ready"]');
+  await page.click('#go');
+  await page.waitForSelector('body[data-state="trouble"]', { timeout: 20000 });
+  assert.match(await say(page), /quota is used up/, 'the server message must reach the page');
+  assert.equal(await page.evaluate(() => document.getElementById('go').textContent), 'Try again');
+  await page.screenshot({ path: 'shots/edge-failed.png', fullPage: true });
+  await page.context().close();
+}
+
+// 4. no lines found: a plain instruction, not a blank screen
+{
+  const page = await open({ lines: [], empty: true });
+  await page.click('#sample');
+  await page.waitForSelector('body[data-state="ready"]');
+  await page.click('#go');
+  await page.waitForSelector('body[data-state="trouble"]', { timeout: 20000 });
+  const head = await page.evaluate(() => document.getElementById('title').textContent);
+  assert.match(head, /couldn.t find any working/, `empty reading title: ${head}`);
+  await page.context().close();
+}
+
+// 5. editing a heading into an equation renumbers it and keeps the verdict's numbers honest
+{
+  const page = await open(PAYLOADS.break);
+  await page.click('#sample');
+  await page.waitForSelector('body[data-state="ready"]');
+  await page.click('#go');
+  await page.waitForSelector('body[data-state="break"]', { timeout: 20000 });
+  await page.waitForTimeout(600);
+  const heading = page.locator('#read b').nth(0);
+  await heading.fill('2x = 4');
+  await page.waitForTimeout(900);
+  const numbers = await page.evaluate(() => [...document.querySelectorAll('#read i')].map(i => i.textContent));
+  assert.deepEqual(numbers, ['1', '2', '3', '4'], `a heading edited into an equation is numbered: ${JSON.stringify(numbers)}`);
+  await heading.fill('Q4 solve for x');
+  await page.waitForTimeout(900);
+  const back = await page.evaluate(() => [...document.querySelectorAll('#read i')].map(i => i.textContent));
+  assert.deepEqual(back, ['', '1', '2', '3'], `and unnumbered again when it is a heading: ${JSON.stringify(back)}`);
+  await page.context().close();
+}
+
 await browser.close();
 server.close();
 console.log(problems.length ? 'PROBLEMS:\n' + problems.join('\n') : 'no console or page errors');

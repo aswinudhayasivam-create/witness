@@ -1,0 +1,76 @@
+// The server function on its own: what it sends to Gemini, and what it hands back.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+process.env.MODEL_API_KEY = 'test-key';
+const { default: handler } = await import('../api/analyze.js');
+
+const reply = (lines, hypothesis = '') => ({ ok: true, status: 200,
+  json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify({ lines, hypothesis }) }] } }] }) });
+const res = () => ({ code: 0, body: null, setHeader() {},
+  status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } });
+const call = async (body, method = 'POST') => {
+  const r = res();
+  await handler({ method, body }, r);
+  return r;
+};
+const close = (a, b) => a.every((n, i) => Math.abs(n - b[i]) < 1e-9);
+
+test('pixel boxes come back as fractions of the image the page sent', async () => {
+  let sent;
+  globalThis.fetch = async (_url, init) => { sent = JSON.parse(init.body); return reply([{ text: 'x = 6', readable: true, box: [203, 114, 258, 334] }]); };
+  const r = await call({ image: 'AAAA', mimeType: 'image/jpeg', width: 1100, height: 760 });
+  assert.equal(r.code, 200);
+  const box = r.body.lines[0].box;
+  assert.ok(close(box, [203 / 1100, 114 / 760, 258 / 1100, 334 / 760]), JSON.stringify(box));
+  // the shape that broke a live deploy must never come back
+  assert.equal(sent.generationConfig.thinkingConfig, undefined);
+  assert.equal(sent.generationConfig.temperature, 0);
+  assert.equal(sent.generationConfig.responseMimeType, 'application/json');
+});
+
+test('a pixel box with no image size is dropped rather than guessed', async () => {
+  globalThis.fetch = async () => reply([{ text: 'x = 6', readable: true, box: [203, 114, 258, 334] }]);
+  const r = await call({ image: 'AAAA', mimeType: 'image/jpeg' });
+  assert.equal(r.code, 200);
+  assert.equal(r.body.lines[0].box, null);
+});
+
+test('fractional boxes pass through untouched', async () => {
+  globalThis.fetch = async () => reply([{ text: 'x = 6', readable: true, box: [0.1, 0.2, 0.4, 0.3] }]);
+  const r = await call({ image: 'AAAA', mimeType: 'image/jpeg', width: 1100, height: 760 });
+  assert.ok(close(r.body.lines[0].box, [0.1, 0.2, 0.4, 0.3]));
+});
+
+test('the model never supplies a verdict', async () => {
+  globalThis.fetch = async () => reply([{ text: 'x = 6', readable: true, box: [0.1, 0.2, 0.4, 0.3], verdict: 'wrong' }], 'divide by 3');
+  const r = await call({ image: 'AAAA', mimeType: 'image/jpeg', width: 1100, height: 760 });
+  assert.deepEqual(Object.keys(r.body).sort(), ['hypothesis', 'lines', 'model']);
+  assert.equal(r.body.lines[0].verdict, undefined);
+});
+
+test('nothing read is an empty answer, not an error', async () => {
+  globalThis.fetch = async () => reply([]);
+  const r = await call({ image: 'AAAA' });
+  assert.equal(r.code, 200);
+  assert.equal(r.body.empty, true);
+  assert.deepEqual(r.body.lines, []);
+});
+
+test('bad requests are refused with a readable reason', async () => {
+  assert.equal((await call({ image: 'AAAA' }, 'GET')).code, 405);
+  assert.equal((await call({})).code, 400);
+  assert.equal((await call({ image: 'AAAA', mimeType: 'application/pdf' })).code, 415);
+  assert.equal((await call({ image: 'A'.repeat(3_600_000) })).code, 413);
+});
+
+test('an upstream failure and a quota refusal stay distinguishable', async () => {
+  globalThis.fetch = async () => ({ ok: false, status: 429, json: async () => ({ error: { message: 'quota' } }) });
+  assert.equal((await call({ image: 'AAAA' })).code, 429);
+  globalThis.fetch = async () => ({ ok: false, status: 400, json: async () => ({ error: { message: 'API key not valid' } }) });
+  const r = await call({ image: 'AAAA' });
+  assert.equal(r.code, 502);
+  assert.match(r.body.error, /API key not valid/);
+  globalThis.fetch = async () => { throw Object.assign(new Error('x'), { name: 'TimeoutError' }); };
+  assert.equal((await call({ image: 'AAAA' })).code, 504);
+});
