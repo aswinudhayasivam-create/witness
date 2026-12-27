@@ -76,6 +76,14 @@ async function askGemini(request, key, ms) {
   }
 }
 
+// What a visitor is told, by status. Never Google's text, and never a guess at the cause.
+function refusal(status) {
+  if (status === 429) return 'The free reading quota is used up for now. Try again in a minute.';
+  if (status >= 500) return 'The handwriting reader is busy. Try again in a minute.';
+  if (status === 401 || status === 403 || status === 404) return 'The handwriting reader is not set up correctly. This is not a problem with your photo.';
+  return 'The handwriting reader refused the request. If another photo fails too, the problem is on our side.';
+}
+
 const BOX_PROMPT = (text, again) => `This image contains handwritten school mathematics. Exactly one line of the working reads: ${text}
 
 Give the tight bounding box of that one line${again ? ', as whole numbers on a 0 to 1000 grid of the image width and height, [left, top, right, bottom]' : ', as fractions of the image size: [left, top, right, bottom], each a number between 0 and 1'}. Do not include any other line. If you cannot find that line, return {"box": null}.
@@ -173,12 +181,10 @@ export default async function handler(req, res) {
   }
 
   if (!upstream.ok) {
-    const message = payload?.error?.message || `The reading service answered ${upstream.status}.`;
-    // "generateContent" contains "rate", so a loose pattern called every ordinary error a quota.
-    const quota = upstream.status === 429 || /RESOURCE_EXHAUSTED|quota exceeded|exceeded your (?:current )?quota|rate limit|rateLimitExceeded|too many requests/i.test(message);
-    return res.status(upstream.status === 429 ? 429 : 502).json({
-      error: quota ? 'The free reading quota is used up for now. Try again in a minute.' : `The reading service refused the request: ${message}`,
-    });
+    // Google's own wording stays in the log: "generateContent" contains "rate", and raw provider
+    // text in front of a student is both confusing and a way to leak configuration.
+    console.error('Gemini refused:', upstream.status, payload?.error?.status || '');
+    return res.status(upstream.status === 429 ? 429 : 502).json({ error: refusal(upstream.status) });
   }
 
   const text = payload?.candidates?.[0]?.content?.parts?.map(p => p.text).filter(Boolean).join('') || '';
@@ -193,7 +199,7 @@ export default async function handler(req, res) {
       // accepted here so that a real position is never thrown away over its units.
       box: normaliseBox(l?.box, width, height),
     }))
-    .filter(l => l.text);
+    .filter(l => l.text || !l.readable);   // a line nobody could read is still a line
 
   if (!lines.length) return res.status(200).json({ lines: [], hypothesis: '', model: MODEL, empty: true });
 
