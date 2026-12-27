@@ -3,7 +3,7 @@
 // The rules — what counts as a step, when a break is proved, when a line is unchecked —
 // live in lib/linear.js and are covered by its own tests.
 
-import { walk, parseLine as parse, correctFrom, isStep } from './lib/linear.js';
+import { walk, parseLine as parse, correctFrom, isStep, kindOf } from './lib/linear.js';
 
 const abs = n => (n < 0n ? -n : n);
 const gcd = (a, b) => { a = abs(a); b = abs(b); while (b) [a, b] = [b, a % b]; return a || 1n; };
@@ -66,6 +66,29 @@ export function checkWorking(lines) {
     return out;
   });
   return { results, bad: w.bad };
+}
+
+// The plain-words advice for one correction step, read off the two equations either side of it.
+export function advice(before, after) {
+  const p = parseLine(before), q = parseLine(after);
+  if (!p.ok || !q.ok) return '';
+  const zero = f => f.n === 0n, one = f => f.n === 1n && f.d === 1n;
+  const lone = (s, t) => !zero(s.a) && zero(s.b) && zero(t.a);
+  const apart = e => (lone(e.left, e.right) ? e.left.a : lone(e.right, e.left) ? e.right.a : null);
+  const k = apart(p), m = apart(q);
+  if (k && m) return one(k) ? 'This was already the answer.' : `Divide both sides by ${show(k)}.`;
+  if (m) return `Get ${q.name} on one side and the numbers on the other.`;
+  return 'Work out each side fully before moving anything.';
+}
+
+// How a line should be labelled under the reading: '' for a step, otherwise what it is.
+export function label(text) {
+  const k = kindOf(text);
+  if (k === 'step') return '';
+  if (k === 'check') return 'A check, not a step, so I left it out of the numbering.';
+  if (k === 'fragment') return 'Not a whole equation, so I could not check it.';
+  if (k === 'falsecheck') return 'A check that does not come out true.';
+  return 'Not an equation, so I left it out.';
 }
 
 export { isStep };
