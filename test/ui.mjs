@@ -345,6 +345,28 @@ const say = page => page.evaluate(() => document.getElementById('verdict').inner
   await page.context().close();
 }
 
+// 14. two mistakes: both proved, each with its own line, and a circle on each
+{
+  const page = await open({ hypothesis: '', lines: [
+    { text: '2(x + 3) = 10', readable: true, box: box(0.15) },
+    { text: '2x + 3 = 10', readable: true, box: box(0.35) },
+    { text: '2x = 13', readable: true, box: box(0.55) },
+    { text: 'x = 6.5', readable: true, box: box(0.75) },
+  ] });
+  await page.click('#sample');
+  await page.waitForSelector('body[data-state="break"]', { timeout: 20000 });
+  await page.waitForTimeout(3600);
+  const title = await page.evaluate(() => document.getElementById('title').textContent);
+  assert.match(title, /Lines 2 and 3 don’t follow/, `two-break title: ${title}`);
+  assert.equal(await rings(page), 2, 'both proved lines are circled');
+  const tables = await page.evaluate(() => document.querySelectorAll('#steps .steps').length);
+  assert.equal(tables, 2, `one correction table per break, got ${tables}`);
+  const slips = await page.evaluate(() => document.getElementById('verdict').innerText);
+  assert.match(slips, /common slip/, 'the bracket slip is named');
+  await page.screenshot({ path: 'shots/desktop-two.png', fullPage: true });
+  await page.context().close();
+}
+
 await browser.close();
 server.close();
 console.log(problems.length ? 'PROBLEMS:\n' + problems.join('\n') : 'no console or page errors');

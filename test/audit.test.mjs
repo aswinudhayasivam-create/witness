@@ -91,3 +91,34 @@ test('another site cannot spend the key, and one visitor is slowed', async () =>
   let last; for (let i = 0; i < 13; i++) last = await call({ 'sec-fetch-site': 'same-origin', 'x-forwarded-for': '203.0.113.9' });
   assert.equal(last, 429);
 });
+
+// ---- upgrades of 27 December, evening: brackets, and every bad line ----
+test('brackets are expanded before lines are compared', () => {
+  const v = (...t) => verdict(...t);
+  assert.equal(v('4(x + 2) = 20', '4x + 8 = 20', '4x = 12', 'x = 3'), 'sound');
+  assert.equal(v('4(x + 2) = 20', '4x + 2 = 20'), 'break 2');          // his own page, problem 2
+  assert.equal(v('3(x - 2) = 9', '3x - 6 = 9', 'x = 5'), 'sound');
+  assert.equal(v('2(3(x + 1)) = 12', '6x + 6 = 12', 'x = 1'), 'sound');
+  assert.equal(v('-2(x + 3) = 10', '-2x - 6 = 10', 'x = -8'), 'sound');
+  assert.equal(v('(x + 2)/2 = 5', 'x + 2 = 10', 'x = 8'), 'sound');
+  assert.equal(v('0.5(x + 4) = 3', 'x + 4 = 6', 'x = 2'), 'sound');
+});
+
+test('the bracket slip is named when it is the bracket that was mis-expanded', async () => {
+  const { slip } = await import('../public/checker.js');
+  assert.match(slip('4(x + 2) = 20', '4x + 2 = 20'), /not by the other number in the bracket/);
+  assert.match(slip('3(x - 2) = 9', '3x - 2 = 9'), /not by the other number in the bracket/);
+});
+
+test('a bracket it cannot expand is refused, not guessed', () => {
+  for (const t of ['x(x + 1) = 6', '2x(x + 1) = 6', '(x + 1)(x + 2) = 6', '3/(x + 1) = 2']) {
+    assert.equal(parseLine(t).ok, false, t);
+  }
+});
+
+test('two mistakes are both proved, each with its own line', () => {
+  const c = run('2(x + 3) = 10', '2x + 3 = 10', '2x = 13', 'x = 6.5');
+  const wrong = c.results.filter(r => r.verdict === 'wrong').map(r => r.line);
+  assert.deepEqual(wrong, [2, 3], JSON.stringify(c.results.map(r => [r.line, r.verdict])));
+  assert.equal(c.bad, 1);
+});
