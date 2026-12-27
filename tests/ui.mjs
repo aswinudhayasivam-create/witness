@@ -24,6 +24,7 @@ const STUB = {
     // the model does return the heading, and it must not be counted as a step
     { text: 'Q4 solve for x', readable: true, box: [0.11, 0.08, 0.34, 0.14] },
     { text: '3x + 5 = 20', readable: true, box: [0.11, 0.2, 0.42, 0.32] },
+    { text: 'careful here', readable: true, box: [0.11, 0.33, 0.30, 0.38] },
     { text: '3x = 15', readable: true, box: [0.11, 0.4, 0.34, 0.52] },
     { text: 'x = 6', readable: true, box: [0.11, 0.6, 0.28, 0.72] },
   ],
@@ -59,7 +60,7 @@ await shoot('desktop', { width: 1280, height: 900 }, async (page, n) => {
   const caption = await page.evaluate(() => document.querySelector('#shotCaption').textContent);
   assert.match(caption, /line 3/, `caption numbering: ${caption}`);
   const numbers = await page.evaluate(() => [...document.querySelectorAll('#lineList .n')].map(n => n.textContent));
-  assert.deepEqual(numbers, ['\u00b7', '1', '2', '3'], `reading list numbering: ${JSON.stringify(numbers)}`);
+  assert.deepEqual(numbers, ['\u00b7', '1', '\u00b7', '2', '3'], `reading list numbering: ${JSON.stringify(numbers)}`);
   const boardLabels = await page.evaluate(() => new Promise(resolve => {
     const w = document.querySelector('#board').contentWindow;
     const texts = () => [...w.document.querySelectorAll('#layer text')].map(t => t.textContent).join('|');
@@ -73,7 +74,7 @@ await shoot('desktop', { width: 1280, height: 900 }, async (page, n) => {
   await page.waitForTimeout(9000);
   await page.screenshot({ path: `shots/${n}-2b-board.png`, fullPage: true });
 
-  await page.locator('#lineList input').nth(3).fill('x = 5');
+  await page.locator('#lineList input').nth(4).fill('x = 5');
   await page.waitForSelector('.card.good');
   assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#circle')).opacity), '0', 'clean state must not leave a circle');
   assert.equal(await page.evaluate(() => document.querySelector('#boardwrap').hidden), true, 'clean state must not leave a board');
@@ -96,7 +97,7 @@ await shoot('mobile', { width: 390, height: 844 }, async (page, n) => {
   const caption = await page.evaluate(() => document.querySelector('#shotCaption').textContent);
   assert.match(caption, /line 3/, `caption numbering: ${caption}`);
   const numbers = await page.evaluate(() => [...document.querySelectorAll('#lineList .n')].map(n => n.textContent));
-  assert.deepEqual(numbers, ['\u00b7', '1', '2', '3'], `reading list numbering: ${JSON.stringify(numbers)}`);
+  assert.deepEqual(numbers, ['\u00b7', '1', '\u00b7', '2', '3'], `reading list numbering: ${JSON.stringify(numbers)}`);
   const boardLabels = await page.evaluate(() => new Promise(resolve => {
     const w = document.querySelector('#board').contentWindow;
     const texts = () => [...w.document.querySelectorAll('#layer text')].map(t => t.textContent).join('|');

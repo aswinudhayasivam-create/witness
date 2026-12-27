@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseLine, findFirstBreak, correctionFor, verifyCorrection, sameSolution, substitute, fText, solutionOf as solutionOfLine } from '../lib/linear.js';
+import { parseLine, findFirstBreak, correctionFor, verifyCorrection, sameSolution, substitute, fText, isStep, solutionOf as solutionOfLine } from '../lib/linear.js';
 
 const ok = t => { const p = parseLine(t); assert.ok(p.ok, `${t} should parse: ${p.reason}`); return p; };
 const bad = t => { const p = parseLine(t); assert.ok(!p.ok, `${t} should be refused`); return p; };
@@ -144,4 +144,36 @@ test('random pairs: differing roots are always a break, equal roots never are', 
     const res = findFirstBreak([l1, l2]);
     assert.equal(res.verdict, r1 === r2 ? 'clean' : 'break', `${l1} then ${l2}`);
   }
+});
+
+test('a note in the middle of the working is skipped, and the line below is compared with the equation above it', () => {
+  const r = findFirstBreak(['3x + 5 = 20', 'check this', '3x = 15', 'x = 6']);
+  assert.equal(r.verdict, 'break');
+  assert.equal(r.prev.text, '3x = 15');       // not the note
+  assert.equal(r.cur.text, 'x = 6');
+  assert.equal(r.prevIndex, 2);
+});
+
+test('a check line that comes out true is not a step and does not break the numbering', () => {
+  const r = findFirstBreak(['3x + 5 = 20', '3x = 15', 'x = 5', 'check: 3(5) + 5 = 20']);
+  assert.equal(r.verdict, 'clean');
+  assert.equal(isStep('check: 3(5) + 5 = 20'), false);
+  assert.equal(isStep('Q4 solve for x'), false);
+  assert.equal(isStep('3x = 15'), true);
+  assert.equal(isStep('3x = 1S'), true);       // unreadable arithmetic is still a step
+});
+
+test('a labelled line that is false is still caught', () => {
+  const r = findFirstBreak(['3x + 5 = 20', '3x = 15', 'check: 3(6) + 5 = 20', 'x = 6']);
+  assert.equal(r.verdict, 'break');
+  assert.match(r.cur.text, /^check:/);
+});
+
+test('numbering stays contiguous with notes at the start, middle and end', () => {
+  const lines = ['Q4 solve for x', '3x + 5 = 20', 'careful', '3x = 15', 'x = 6', 'end'];
+  const nums = lines.map(t => (isStep(t) ? 1 : 0));
+  assert.deepEqual(nums, [0, 1, 0, 1, 1, 0]);
+  const r = findFirstBreak(lines);
+  assert.equal(r.index, 4);                    // x = 6 is the fifth line of the page, the third of the working
+  assert.equal(r.prevIndex, 3);
 });
