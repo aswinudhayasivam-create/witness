@@ -205,12 +205,23 @@ export function substitute(p, value) {
 // Every line gets a verdict; the first break is reported separately.
 export function walk(lines) {
   const parsed = lines.map(l => parseAny(l));
-  const notes = lines.map((l, i) => !isStep(textOf(l)));
+  const kinds = lines.map(l => kindOf(textOf(l)));
+  const notes = kinds.map(k => k === 'note' || k === 'check');   // context, not working
   const results = [];
   const problems = [];
   let prevIdx = -1, bad = -1, breakInfo = null;
 
   for (let i = 0; i < parsed.length; i++) {
+    if (kinds[i] === 'fragment' || kinds[i] === 'falsecheck') {
+      // Arithmetic that is not a whole equation is reported, never quietly skipped. It is not
+      // a step, so the next step is still compared with the last real one.
+      const why = kinds[i] === 'falsecheck'
+        ? 'it is a check that does not come out true, so I could not tell which line is wrong'
+        : 'it is not a whole equation, so I could not check it';
+      results.push({ line: i + 1, from: 0, verdict: 'unchecked', why });
+      problems.push({ index: i, uncheckable: true, reason: why });
+      continue;
+    }
     if (notes[i]) { results.push({ line: i + 1, from: 0, verdict: 'note' }); continue; }
     const cur = parsed[i];
     if (!cur.ok) {
@@ -302,16 +313,36 @@ export function findFirstBreak(lines) {
 // A line is a step when the checker can compare it with the step above:
 // not a heading, and not a statement that is true for every value (a check).
 export function isStep(text) {
-  const t = typeof text === 'string' ? text : String(text?.text ?? '');
-  if (!t.includes('=')) return false;                 // a heading, or a side note such as "-3  -3"
-  if (isLabelledCheck(t)) return false;               // "check: 3(5) + 5 = 20" confirms; it does not advance
-  return true;
+  const k = kindOf(text);
+  return k === 'step' || k === 'unreadable';
 }
+
+// What a line is. One place decides, so the numbering, the checker and the page agree.
+//  step        an equation in the letter: the checker compares it with the step above
+//  unreadable  equation-shaped but not parseable: still numbered, and reported as unchecked
+//  check       no letter and it adds up: it confirms the step above, so it is context
+//  falsecheck  no letter and it does not add up: reported, because it cannot be passed over
+//  fragment    arithmetic that is not a whole equation, such as "x - 6"
+//  note        words, or a bare number such as a "-3 -3" side note
+export function kindOf(text) {
+  const t = typeof text === 'string' ? text : String(text?.text ?? '');
+  if (!t.includes('=')) {
+    if (isNote(t)) return 'note';
+    return /[a-zA-Z]/.test(t) ? 'fragment' : 'note';
+  }
+  if (isLabelledCheck(t)) return 'check';
+  const p = parseLine(t);
+  if (!p.ok) return 'unreadable';
+  if (p.variable) return 'step';
+  return isZero(p.a.n) && isZero(p.b.n) ? 'check' : 'falsecheck';
+}
+
 const LABEL = /^[A-Za-z][A-Za-z .'-]{0,24}:\s*/;
+const isZero = v => v === 0 || v === 0n;
 function isLabelledCheck(t) {
   if (!LABEL.test(t)) return false;
   const p = parseLine(t);
-  return p.ok && p.a.n === 0 && p.b.n === 0;
+  return p.ok && isZero(p.a.n) && isZero(p.b.n);
 }
 
 // A line that is words rather than arithmetic (a heading, "solve for x") is not a step.
