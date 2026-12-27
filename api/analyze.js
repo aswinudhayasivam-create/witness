@@ -7,6 +7,11 @@ export const config = { maxDuration: 30 };
 const MODEL = process.env.MODEL_NAME || 'gemini-3.5-flash-lite';
 const ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models';
 const MAX_BASE64 = 3_500_000; // ~2.6 MB of image; the browser shrinks photos well below this
+// One retry, never more: a live run met a 503 "high demand" and the visitor saw a failure.
+// 12 s then 8 s, plus the pause, stays inside the 30 s function cap.
+const ATTEMPT_TIMEOUTS = [12_000, 8_000];
+const RETRY_STATUS = new Set([429, 500, 502, 503, 504]);   // 400 and 413 are permanent
+const BACKOFF_MS = 700;
 
 const SCHEMA = {
   type: 'OBJECT',
@@ -52,6 +57,22 @@ Rules:
 
 Return JSON only.`;
 
+// One attempt at the model, with its own timeout. Never throws.
+async function askGemini(request, key, ms) {
+  try {
+    const upstream = await fetch(`${ENDPOINT}/${MODEL}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify(request),
+      signal: AbortSignal.timeout(ms),
+    });
+    const payload = await upstream.json().catch(() => null);
+    return { upstream, payload };
+  } catch (err) {
+    return { error: err?.name === 'TimeoutError' ? 'timeout' : 'network' };
+  }
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
@@ -87,18 +108,24 @@ export default async function handler(req, res) {
     },
   };
 
-  let upstream, payload;
-  try {
-    upstream = await fetch(`${ENDPOINT}/${MODEL}:generateContent`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-      body: JSON.stringify(request),
-      signal: AbortSignal.timeout(25_000),
+  let upstream, payload, failure;
+  for (let attempt = 0; attempt < ATTEMPT_TIMEOUTS.length; attempt += 1) {
+    const call = await askGemini(request, key, ATTEMPT_TIMEOUTS[attempt]);
+    if (call.error) {
+      failure = call.error;                       // a timeout counts as a network failure
+    } else {
+      upstream = call.upstream;
+      payload = call.payload;
+      failure = null;
+      // A permanent answer (400, 413, a good reply) ends it here; a busy service gets one more go.
+      if (call.upstream.ok || !RETRY_STATUS.has(call.upstream.status)) break;
+    }
+    if (attempt < ATTEMPT_TIMEOUTS.length - 1) await new Promise(done => setTimeout(done, BACKOFF_MS));
+  }
+  if (!upstream) {
+    return res.status(failure === 'timeout' ? 504 : 502).json({
+      error: failure === 'timeout' ? 'Reading the photo took too long. Try again, or use a smaller photo.' : 'The reading service could not be reached.',
     });
-    payload = await upstream.json().catch(() => null);
-  } catch (err) {
-    const timedOut = err?.name === 'TimeoutError';
-    return res.status(timedOut ? 504 : 502).json({ error: timedOut ? 'Reading the photo took too long. Try again, or use a smaller photo.' : 'The reading service could not be reached.' });
   }
 
   if (!upstream.ok) {
