@@ -21,6 +21,8 @@ const STUB = {
   model: 'gemini-3.5-flash-lite',
   hypothesis: 'dividing 15 by 3 and landing on 6, which is the slip this sample was written to contain',
   lines: [
+    // the model does return the heading, and it must not be counted as a step
+    { text: 'Q4 solve for x', readable: true, box: [0.11, 0.08, 0.34, 0.14] },
     { text: '3x + 5 = 20', readable: true, box: [0.11, 0.2, 0.42, 0.32] },
     { text: '3x = 15', readable: true, box: [0.11, 0.4, 0.34, 0.52] },
     { text: 'x = 6', readable: true, box: [0.11, 0.6, 0.28, 0.72] },
@@ -52,19 +54,32 @@ await shoot('desktop', { width: 1280, height: 900 }, async (page, n) => {
 
   await page.waitForSelector('.card.bad');
   assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#circle')).opacity), '1', 'break state must show the circle');
+  const heading = await page.evaluate(() => document.querySelector('.card.bad h2').textContent);
+  assert.match(heading, /Line 3 does not follow from line 2/, `verdict numbering: ${heading}`);
+  const caption = await page.evaluate(() => document.querySelector('#shotCaption').textContent);
+  assert.match(caption, /line 3/, `caption numbering: ${caption}`);
+  const numbers = await page.evaluate(() => [...document.querySelectorAll('#lineList .n')].map(n => n.textContent));
+  assert.deepEqual(numbers, ['\u00b7', '1', '2', '3'], `reading list numbering: ${JSON.stringify(numbers)}`);
+  const boardLabels = await page.evaluate(() => new Promise(resolve => {
+    const w = document.querySelector('#board').contentWindow;
+    const texts = () => [...w.document.querySelectorAll('#layer text')].map(t => t.textContent).join('|');
+    setTimeout(() => resolve(texts()), 9000);
+  }));
+  assert.match(boardLabels, /your line 2/, `board labels: ${boardLabels}`);
+  assert.match(boardLabels, /your line 3/, `board labels: ${boardLabels}`);
   assert.equal(await page.evaluate(() => document.querySelector('#boardwrap').hidden), false, 'break state must show the board');
   await page.waitForTimeout(2600);
   await page.screenshot({ path: `shots/${n}-2-break.png`, fullPage: true });
   await page.waitForTimeout(9000);
   await page.screenshot({ path: `shots/${n}-2b-board.png`, fullPage: true });
 
-  await page.locator('#lineList input').nth(2).fill('x = 5');
+  await page.locator('#lineList input').nth(3).fill('x = 5');
   await page.waitForSelector('.card.good');
   assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#circle')).opacity), '0', 'clean state must not leave a circle');
   assert.equal(await page.evaluate(() => document.querySelector('#boardwrap').hidden), true, 'clean state must not leave a board');
   await page.screenshot({ path: `shots/${n}-3-clean.png`, fullPage: true });
 
-  await page.locator('#lineList input').nth(1).fill('3x = 1S');
+  await page.locator('#lineList input').nth(1).fill('3x = 1S');   // line 1 of the working
   await page.waitForSelector('.card.unknown');
   assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#circle')).opacity), '0', 'unchecked state must not leave a circle');
   assert.equal(await page.evaluate(() => document.querySelector('#boardwrap').hidden), true, 'unchecked state must not leave a board');
@@ -76,6 +91,19 @@ await shoot('mobile', { width: 390, height: 844 }, async (page, n) => {
   await page.waitForSelector('#lineList input');
   await page.waitForSelector('.card.bad');
   assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#circle')).opacity), '1', 'break state must show the circle');
+  const heading = await page.evaluate(() => document.querySelector('.card.bad h2').textContent);
+  assert.match(heading, /Line 3 does not follow from line 2/, `verdict numbering: ${heading}`);
+  const caption = await page.evaluate(() => document.querySelector('#shotCaption').textContent);
+  assert.match(caption, /line 3/, `caption numbering: ${caption}`);
+  const numbers = await page.evaluate(() => [...document.querySelectorAll('#lineList .n')].map(n => n.textContent));
+  assert.deepEqual(numbers, ['\u00b7', '1', '2', '3'], `reading list numbering: ${JSON.stringify(numbers)}`);
+  const boardLabels = await page.evaluate(() => new Promise(resolve => {
+    const w = document.querySelector('#board').contentWindow;
+    const texts = () => [...w.document.querySelectorAll('#layer text')].map(t => t.textContent).join('|');
+    setTimeout(() => resolve(texts()), 9000);
+  }));
+  assert.match(boardLabels, /your line 2/, `board labels: ${boardLabels}`);
+  assert.match(boardLabels, /your line 3/, `board labels: ${boardLabels}`);
   assert.equal(await page.evaluate(() => document.querySelector('#boardwrap').hidden), false, 'break state must show the board');
   await page.waitForTimeout(2600);
   await page.screenshot({ path: `shots/${n}-break.png`, fullPage: true });
