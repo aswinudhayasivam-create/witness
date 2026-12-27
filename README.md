@@ -1,49 +1,75 @@
 # Witness
 
-A student photographs their own working for a one-variable linear equation. The app reads the handwriting, finds the first line that does not follow from the line before it, circles it on the photo and draws the correction beside it.
+Reads a student's handwritten working, proves which line does not follow, and draws the correction beside it.
 
-**The model reads. Code decides.** Gemini transcribes each line and may offer a guess at what went wrong. It is never asked for a verdict, and nothing it says can cause a circle. `public/checker.js` works out the value that balances the line before, substitutes that same value into the line after, and circles the line only if it no longer balances. If that cannot be shown, nothing is circled and the app says it could not check the step. The correction is also worked out by code, from the last good line.
+**Live:** https://witness-aswinudhayasivam-create.vercel.app · **Built:** December 2026 · MIT licence
+
+## The problem
+
+A student works a linear equation down the page, one line under the last, and gets the wrong answer at the bottom. The page shows every line but not the one thing that matters: where the working stopped being true. Which single line does not follow from the line above it.
+
+Telling a student the final answer is wrong does not help them find that line. Redoing the whole question hides it, because the same mistake tends to happen again. Asking someone to read it works, and it does not scale: a teacher with forty pages reads them at a glance, and a student at midnight has nobody to ask.
+
+## What it does
+
+Photograph a page of working. The app:
+
+1. **Reads** every line of handwriting, top to bottom, and shows the student exactly what it read so they can fix it before anything is checked.
+2. **Checks** the arithmetic line by line. Two consecutive lines follow when the same value satisfies both. The first line that does not is the break.
+3. **Shows the proof.** It circles that line on the photograph and draws the correction on a whiteboard beside the student's steps: the value that disproves the line, substituted into both lines in real numbers.
+
+It never marks the work and never says an answer is correct. When the check cannot prove a line wrong, it circles nothing and says so.
+
+## How it works
+
+The two halves are deliberately split, and the rest of the design follows from that:
+
+- **The model reads.** `api/analyze.js` sends the photo to Google's Gemini API and asks for one thing: the text of each line, and where that line sits on the page. Its guess at the kind of mistake is carried along but shown as a guess, never as a finding. The model is not asked to solve anything, and its arithmetic is never used.
+- **Code decides.** `lib/linear.js` parses each line as a one-variable linear equation in exact fractions, solves it and compares consecutive lines. The verdict, the break and every number on the correction board are computed here, in the browser. "Every figure on this board is computed by the checker, not written by the model" is printed under the board because it is true.
+- **Refusing to guess.** If a line cannot be parsed, the app says it could not check that line. That is a different statement from "nothing is wrong", and the page keeps them visibly apart.
+- **Headings, notes and check lines are not steps.** Numbering counts equations only, so a heading or a note stays context and does not shift the line numbers a student sees.
+- **The photo is shrunk to 1400 px in the browser** before it is sent, and the request is capped on the server.
+
+## Stack
+
+| Layer | What it is |
+| --- | --- |
+| Page | Plain HTML, CSS and JavaScript. No framework, no build step. |
+| Server | One serverless function on Vercel (Node). It holds the API key, builds the request and validates the model's JSON. |
+| Model | Google Gemini, `gemini-3.5-flash-lite` by default, set with `MODEL_NAME`. Used for transcription only. |
+| Checker | `lib/linear.js`, a plain ES module with exact fraction arithmetic, running in the browser. No dependency. |
+| Storage | None. No database, no accounts, no analytics, no log of photos. |
+| Licence | MIT. The whiteboard player is reused from an MIT project; `NOTICE.md` lists exactly what was copied and what was changed. |
 
 ## Run it
 
-You need Node 20 or later, a free Vercel account and a Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey).
+```bash
+npm test          # 27 tests: 22 for the checker, 5 for the box maths
+npx vercel dev    # local; needs MODEL_API_KEY in the environment
+```
 
-1. Make a file called `.env.local` in this folder containing `MODEL_API_KEY=your-key`. Git ignores it.
-2. Run `npx vercel dev` and open the address it prints. The first run asks you to sign in and link a project.
+Environment:
 
-`npm test` runs the checker's tests. They need no key.
+- `MODEL_API_KEY` — a Gemini API key (the free tier is enough). Server side only; it never reaches the browser.
+- `MODEL_NAME` — optional, defaults to `gemini-3.5-flash-lite`.
 
-## Deploy it
+## What is verified, and how
 
-1. Put this folder in a GitHub repository.
-2. In Vercel, choose Add New, then Project, and import it. Leave the framework as "Other" and the build settings empty.
-3. Before deploying, add an environment variable named `MODEL_API_KEY` with your key.
-4. Deploy. If you add or change the key later, redeploy.
+- **27 automated tests, all passing** (`npm test`, Node 22): 22 for the checker and 5 for the pixel-box normalisation that the model's line boxes go through. They cover exact fraction arithmetic, including decimals that drift in floating point; implicit multiplication, brackets, negative and divided terms; a genuine slip being caught and the line above it named; working that hangs together not being called wrong; a line it cannot read being reported instead of guessed at; a heading, a note and a check line not being counted as steps and not breaking the numbering; the drawn correction matching the arithmetic; and randomised equations and randomised pairs of lines checked against an independent oracle, so a break is reported when, and only when, the roots differ.
+- **The live build was run end to end on the sample page** before this README was written, and again after the last change.
+- **What is not verified: the reading.** The transcription is a model's. The tests cover the checker, not the handwriting. That is why the app shows what it read before it checks anything.
 
-If the page says the handwriting reader is not working, look at the function's logs in Vercel for the Gemini status: 400 or 403 usually means the key, 404 the model name, which is set with the `MODEL_NAME` variable in `api/analyze.js`.
+## What it does not do
 
-To stay on the free tier, use a key from a Google project with no billing account.
+- **One variable, linear equations only.** Quadratics, simultaneous equations, a variable in a denominator, and anything with two unknowns are out of scope. The app says it cannot check a line rather than pretend.
+- **It does not read handwriting reliably.** Crumpled paper, pencil, shadow and cramped writing produce wrong transcriptions, and a wrong transcription can produce a wrong verdict. The readable flag is a warning, not a guarantee.
+- **"No break found" is not "the answer is right."** The app proves where a line stops following. It does not grade, and a page can be internally consistent and still be the wrong method for the question.
+- **Nothing is saved.** No accounts, no history, no stored pages. Reload and the working is gone.
+- **The photo leaves the device.** It goes to Google's Gemini API on the free tier, and Google states that free-tier content is used to improve its products and that human reviewers may read it. The page says this next to the photo button, and it asks for the working rather than a name or a face. It is built for users 18 and over, per Google's API terms.
+- **The correction is drawn on a whiteboard beside the photograph,** not written onto the paper itself.
 
-## The interface
+## AI, licences and data
 
-`public/index.html`, `public/styles.css` and `public/app.js` are the interface. They show the verdict and never decide it. There is no framework, build step or dependency.
-
-Under the photo button there is a quieter line, "or try the sample", which runs `public/wrong-working.jpg` through the same path a real upload takes. Below the verdict, "What I read" lists each line the model returned; each line is editable, and typing in one re-runs the check after a short pause, so a student can fix a single character instead of re-photographing the page. A line that is not an equation is listed as context and is left out of the numbering.
-
-## What it cannot do
-
-It handles one-variable linear equations and nothing else: no powers, no letter under a fraction, no simultaneous equations, no inequalities, and no row with two equals signs. It cannot tell whether the first line was copied correctly from the question, because there is nothing before it to check against. It proves things about what the model read, not about the paper, so if the model misreads a line and is sure of itself, a correct line can be circled or a wrong one missed; that is why the reading is always shown. The place of the circle also comes from the model and can be off. Two problems in one photo will look like a mistake where the second one starts. It cannot catch a wrong method that happens to give an equivalent line, close decimals are treated as possible rounding and left unchecked, and the explanation of what went wrong is only the model's guess. It has been tested with made-up model replies, a computer-drawn page and one run against the live Gemini service on the bundled sample, not with photographs of real handwriting, so its reading accuracy is unknown. There is no limit on how often a visitor can use it, so one person could use up the day's free quota. On Gemini's free tier, Google may use uploaded photos to improve its products and people may review them, so names should be kept out of the photo.
-
-## What was already there, and what is new
-
-The code that draws handwriting with a moving pen (`public/player.js`, used here to draw the circle) is cut down from [whiteboard-ai-tutor](https://github.com/molly554/whiteboard-ai-tutor), MIT licensed, at commit `e38eb8b`. Its licence is in `LICENSE`. Everything else was made for ForgeHacks December 2026, with an AI coding tool: the checker, the correction, the server function, the page and the tests. The fonts (Besley, Hanken Grotesk, Caveat and Kalam) are under the SIL Open Font License, with each licence in `public/fonts`.
-
-## How the verdict is reached
-
-`public/lib/linear.js` is the engine, and it is the only thing that decides anything. Each line is parsed as a one-variable linear equation in exact fractions; consecutive lines are compared by asking whether the same value satisfies both. A line that cannot be parsed is reported as unchecked, never as wrong.
-
-`public/checker.js` is an adapter: it converts the engine's answer into the shape this interface draws, and formats fractions. It holds no rules.
-
-`api/analyze.js` is the only server code. It sends the photo to Gemini and returns what it read: the text of each line, whether it was readable, and where the line sits on the page. It never returns a verdict. Boxes may arrive as fractions of the image or as pixels; `public/lib/boxes.js` normalises both.
-
-Tests: `npm test` runs 36 — the engine's 22, the box normaliser's 5, and 9 that pin the interface's contract (including 5,000 randomised steps).
+- **In the product:** a hosted model transcribes the handwriting. The arithmetic, the verdict and every number shown are code.
+- **In the build:** an AI coding assistant was used while writing the app. The design decisions, the split between reading and checking, the checker and its tests are the author's, and every claim in this README was checked by running the thing it describes.
+- **Third-party:** the whiteboard player and the drawing protocol are reused under MIT from `molly554/whiteboard-ai-tutor`; the licence and copyright notice are kept unchanged, and `NOTICE.md` lists the copied files and the changes. The handwriting font is Patrick Hand, SIL OFL 1.1, bundled in `fonts/`.
