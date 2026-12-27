@@ -1,6 +1,6 @@
 # Witness
 
-Photograph your algebra working. Witness finds the first line that does not follow from the one above it, circles it on your photo, and shows the step that should be there. Live at **https://witness-aswinudhayasivam-create.vercel.app**.
+A tool for teachers and tutors. Photograph a student's handwritten working: Witness finds the first line that does not follow from the one above it, circles it on the photo, and shows the step that should be there. Live at **https://witness-aswinudhayasivam-create.vercel.app**. Demo video: **https://youtu.be/TYdr-RwUefY**.
 
 ![The break state: the third line is circled on the photo, and the correction is drawn beside it](docs/break.png)
 
@@ -18,7 +18,7 @@ Witness reads the photo and then checks the working the way a careful person wou
 
 **The model reads. Code decides.**
 
-The handwriting model is asked for one thing: the text of each line, whether it could read it confidently, and roughly where the line sits on the page. It is never asked whether a line is right. Nothing it says can cause a circle.
+The handwriting model is asked for the text of each line, whether it could read it confidently, and roughly where the line sits on the page. It is also asked for one short guess at the kind of mistake, which the page shows only when the code has proved a break, and always labelled as a guess. Nothing it says can cause a circle.
 
 The verdict comes from `public/lib/linear.js`, which parses each line as a one-variable linear equation in exact fractions and compares consecutive lines by substitution. That gives three visibly different states:
 
@@ -36,7 +36,7 @@ The verdict comes from `public/lib/linear.js`, which parses each line as a one-v
 2. Confirm the reading. Every line the model returned is listed, in order, and each one can be corrected by typing. The check re-runs a moment after you stop typing, so fixing one misread character is cheaper than re-photographing the page.
 3. Read the verdict. A heading or a side note is treated as context: it is listed, left unnumbered, and skipped by the checker. Equations are numbered consecutively, so a note in the middle of the working does not shift the numbers.
 
-There is a bundled sample page ("or try the sample" under the photo button). It goes through the same path as a real upload, except that it runs the check on the click, since there is nothing to confirm in a page the app ships itself.
+There is a bundled sample, a real handwritten page cropped to one problem ("or try the sample" under the photo button). It goes through the same path as a real upload, except that it runs the check on the click, since there is nothing to confirm in a page the app ships itself.
 
 ## How it works
 
@@ -79,7 +79,7 @@ If the page reports that the handwriting reader is not working, check the functi
 npm test
 ```
 
-72 tests, no key and no network needed: the engine (31), the box normaliser (11), the server function with a stubbed model (17, including the retry, the scale rules and the single-line placement), and the interface's contract (13, including 5,000 randomised steps).
+87 tests, no key and no network needed: the engine, the box normaliser, the server function with a stubbed model, the interface's contract (including 5,000 randomised steps), and fifteen cases taken from an outside audit of the live app.
 
 The page itself is tested with Playwright at 1440 and 390 pixels wide, against a stubbed reader:
 
@@ -99,14 +99,16 @@ What it does not do:
 - Only one-variable linear equations. No powers, no letters in denominators, no simultaneous equations, no inequalities, no line with two equals signs.
 - It cannot tell whether the first line was copied correctly from the question: there is nothing above it to check against, and the page says so.
 - It proves things about what the model read, not about the paper. A confident misreading can circle a correct line or miss a wrong one, which is why the reading is always shown and always editable.
-- The position of the circle comes from the model and can be off; a line it cannot place even on a second, single-line request is not circled at all. If two problems appear in one photo, the second will look like the start of a mistake.
+- The position of the circle comes from the model and can be off; a line it cannot place even on a second, single-line request is not circled at all. A second problem in one photo is recognised only when the line above it had already reached an answer such as `x = 5`, or when the new line is labelled `Q2`; otherwise a slip carried forward is called a slip, which is the safer mistake.
 - A wrong method that happens to produce an equivalent line is not caught. Close decimals are treated as possible rounding and left unchecked. The sentence naming the kind of mistake is the model's guess and is labelled as one.
 
-It has been tested against made-up model replies, a computer-drawn page and the live service on the bundled sample, not against photographs of real handwriting, so its real-world reading accuracy is unknown. Measured on the live service over ten runs of the sample, the reading came back with usable positions eight times out of ten; the two failures lost every box at once, which is why the placement above has a second, single-line call behind it. A busy model service can still fail twice in a row, in which case the page says the reading did not go through and offers to try again. There is no per-visitor rate limit, so a single visitor could use up a free daily quota.
+Real handwriting: one photographed page, in blue pen on ruled paper, with three problems on it. The live reader copied every character of it correctly, including an `x` written like a cursive `n`, and it copied the student's actual slips exactly rather than tidying them. The page holds two problems side by side, and the reader merged each pair of columns into a single line, so the page as a whole could not be checked as one equation; a crop of one problem is the bundled sample and is read line for line without a single wrong character. One page is evidence, not a measurement: it says the reader can follow this hand, not that it can follow any hand. Measured on the live service over ten runs of the sample, the reading came back with usable positions eight times out of ten; the two failures lost every box at once, which is why the placement above has a second, single-line call behind it. A busy model service can still fail twice in a row, in which case the page says the reading did not go through and offers to try again. The per-visitor limit is held in memory by each server instance, so it slows a determined visitor rather than stopping one.
 
 ## Privacy
 
-Photos are sent to Google's Gemini API for transcription. On the free tier, Google states that content may be used to improve its products and that human reviewers may read it, so the page says so next to the photo button and warns against photographing a name or a school. Nothing else is stored: there are no accounts, no database and no logging of images by this app, and the shrunk photo stays in the browser.
+Photos are sent to Google's Gemini API for transcription. On the free tier, Google states that content may be used to improve its products and that human reviewers may read it, so the page says so beside the photo button and warns against photographing a name or a school. The shrunk photo passes through this app's server function on Vercel on its way to Google. If a line cannot be placed, the same photo is sent a second time. This app keeps no copy: there are no accounts, no database and no logging of images.
+
+Witness is for adults: teachers and tutors checking a student's work. It is not aimed at students using it themselves, which is also what Google's free-tier terms require.
 
 ## Licence and attribution
 
