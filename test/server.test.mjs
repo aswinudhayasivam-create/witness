@@ -74,3 +74,41 @@ test('an upstream failure and a quota refusal stay distinguishable', async () =>
   globalThis.fetch = async () => { throw Object.assign(new Error('x'), { name: 'TimeoutError' }); };
   assert.equal((await call({ image: 'AAAA' })).code, 504);
 });
+
+// ── the single retry ──
+const busy = () => ({ ok: false, status: 503, json: async () => ({ error: { message: 'The model is overloaded. Please try again later.' } }) });
+
+test('a 503 followed by a good answer returns the reading, after exactly one retry', async () => {
+  let calls = 0;
+  globalThis.fetch = async () => { calls += 1; return calls === 1 ? busy() : reply([{ text: 'x = 6', readable: true, box: [0.1, 0.2, 0.4, 0.3] }]); };
+  const r = await call({ image: 'AAAA', mimeType: 'image/jpeg', width: 1100, height: 760 });
+  assert.equal(calls, 2, 'it must try twice and no more');
+  assert.equal(r.code, 200);
+  assert.equal(r.body.lines[0].text, 'x = 6');
+});
+
+test('two 503s give the mapped error, not a loop', async () => {
+  let calls = 0;
+  globalThis.fetch = async () => { calls += 1; return busy(); };
+  const r = await call({ image: 'AAAA' });
+  assert.equal(calls, 2, 'two attempts maximum');
+  assert.equal(r.code, 502);
+  assert.match(r.body.error, /overloaded/);
+});
+
+test('a 400 is permanent and is not retried', async () => {
+  let calls = 0;
+  globalThis.fetch = async () => { calls += 1; return { ok: false, status: 400, json: async () => ({ error: { message: 'API key not valid' } }) }; };
+  const r = await call({ image: 'AAAA' });
+  assert.equal(calls, 1, 'a 400 must not be retried');
+  assert.equal(r.code, 502);
+});
+
+test('a network failure is retried once, then reported', async () => {
+  let calls = 0;
+  globalThis.fetch = async () => { calls += 1; throw new Error('socket hang up'); };
+  const r = await call({ image: 'AAAA' });
+  assert.equal(calls, 2);
+  assert.equal(r.code, 502);
+  assert.match(r.body.error, /could not be reached/);
+});
