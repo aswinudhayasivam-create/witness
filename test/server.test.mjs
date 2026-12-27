@@ -16,13 +16,13 @@ const call = async (body, method = 'POST') => {
 };
 const close = (a, b) => a.every((n, i) => Math.abs(n - b[i]) < 1e-9);
 
-test('pixel boxes come back as fractions of the image the page sent', async () => {
+test('a 0..1000 grid reply comes back as fractions, whatever the image size', async () => {
   let sent;
-  globalThis.fetch = async (_url, init) => { sent = JSON.parse(init.body); return reply([{ text: 'x = 6', readable: true, box: [127, 456, 365, 495] }]); };
+  globalThis.fetch = async (_url, init) => { sent = JSON.parse(init.body); return reply([{ text: 'x = 6', readable: true, box: [122, 601, 219, 650] }]); };
   const r = await call({ image: 'AAAA', mimeType: 'image/jpeg', width: 1100, height: 760 });
   assert.equal(r.code, 200);
   const box = r.body.lines[0].box;
-  assert.ok(close(box, [127 / 1100, 456 / 760, 365 / 1100, 495 / 760]), JSON.stringify(box));
+  assert.ok(close(box, [0.122, 0.601, 0.219, 0.65]), JSON.stringify(box));
   // the shape that broke a live deploy must never come back
   assert.equal(sent.generationConfig.thinkingConfig, undefined);
   assert.equal(sent.generationConfig.temperature, 0);
@@ -125,22 +125,22 @@ const boxReply = box => ({ ok: true, status: 200, json: async () => ({ candidate
 
 test('the box call asks about one line and normalises what comes back', async () => {
   let sent, calls = 0;
-  globalThis.fetch = async (_u, init) => { calls += 1; sent = JSON.parse(init.body); return boxReply([203, 456, 524, 258]); };
+  globalThis.fetch = async (_u, init) => { calls += 1; sent = JSON.parse(init.body); return boxReply({ x1: 203, y1: 258, x2: 524, y2: 456 }); };
   const r = await call({ mode: 'box', image: 'AAAA', mimeType: 'image/jpeg', width: 1100, height: 760, text: 'x = 6' });
   assert.equal(calls, 1, 'one attempt, no retry');
   assert.equal(r.code, 200);
-  // [top, left, bottom, right] as the model sent it, turned into [x0, y0, x1, y1] fractions
-  assert.ok(close(r.body.box, [203 / 1100, 258 / 760, 524 / 1100, 456 / 760]), JSON.stringify(r.body.box));
+  // named fields on the 0..1000 scale, turned into [x0, y0, x1, y1] fractions
+  assert.ok(close(r.body.box, [0.203, 0.258, 0.524, 0.456]), JSON.stringify(r.body.box));
   const prompt = sent.contents[0].parts[1].text;
   assert.match(prompt, /x = 6/, 'the prompt names the one line');
-  assert.match(prompt, /between 0 and 1/);
+  assert.match(prompt, /x1/, 'and asks for named fields, not an array');
   assert.equal(sent.contents[0].parts[0].inlineData.data, 'AAAA');
 });
 
 test('the box call answers null rather than guessing', async () => {
   globalThis.fetch = async () => boxReply(null);
   assert.equal((await call({ mode: 'box', image: 'AAAA', width: 1100, height: 760, text: 'x = 6' })).body.box, null);
-  globalThis.fetch = async () => boxReply([0.9, 0.9, 0.9005, 0.9006]);      // too small to circle
+  globalThis.fetch = async () => boxReply({ x1: 0.9, y1: 0.9, x2: 0.9005, y2: 0.9006 });   // too small to circle
   assert.equal((await call({ mode: 'box', image: 'AAAA', width: 1100, height: 760, text: 'x = 6' })).body.box, null);
   globalThis.fetch = async () => ({ ok: false, status: 503, json: async () => ({}) });
   assert.equal((await call({ mode: 'box', image: 'AAAA', width: 100, height: 100, text: 'x = 6' })).body.box, null);
