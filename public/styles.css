@@ -140,3 +140,11 @@ button:focus-visible{outline:3px solid var(--body);outline-offset:3px}
 #read b{outline:none;border-bottom:1px solid transparent;min-width:2ch;display:inline-block;cursor:text;-webkit-user-select:text;user-select:text;-webkit-tap-highlight-color:transparent}
 #read b:hover{border-bottom-color:var(--rule)}
 #read b:focus{border-bottom-color:var(--second);background:#FFFDF7}
+
+/* On a phone the correction table stacks, so the three columns need a legend above it. */
+@media (max-width:900px){
+  .steps .heads{display:block;border:0;padding:0 0 10px;font-weight:600;font-size:14px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+  .steps .heads span{display:inline}
+  .steps .heads span:not(:first-child) + span::before{content:'· '}
+  .steps .heads span:first-child{display:none}
+}

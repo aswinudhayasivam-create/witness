@@ -65,7 +65,21 @@ export function checkWorking(lines) {
     }
     return out;
   });
-  return { results, bad: w.bad };
+  // A second problem in the same photo: the lines from the break onwards hang together on
+  // their own, so the break is where a new equation starts, not a mistake.
+  let second = -1;
+  if (w.bad >= 0) {
+    const rest = walk(lines.slice(w.bad));
+    const steps = rest.results.filter(r => r.verdict === 'agrees' || r.verdict === 'start').length;
+    // Either the lines from the break hang together on their own (two steps or more), or the
+    // break line is itself a fresh equation rather than a bare answer such as "x = 6".
+    const p = parse(String(lines[w.bad]?.text ?? ''));
+    const unit = s => Math.abs(Number(s.a.n)) === 1 && Number(s.b.n) === 0;
+    const bareAnswer = p.ok && ((Number(p.right.a.n) === 0 && unit(p.left)) || (Number(p.left.a.n) === 0 && unit(p.right)));
+    const chain = rest.bad < 0 && !rest.problems.length;
+    if (chain && (steps >= 2 || !bareAnswer)) second = w.bad;
+  }
+  return { results, bad: w.bad, second };
 }
 
 // The plain-words advice for one correction step, read off the two equations either side of it.
@@ -88,6 +102,7 @@ export function label(text) {
   if (k === 'check') return 'A check, not a step, so I left it out of the numbering.';
   if (k === 'fragment') return 'Not a whole equation, so I could not check it.';
   if (k === 'falsecheck') return 'A check that does not come out true.';
+  if (k === 'identity') return 'True whatever the letter is, so it does not move the working on.';
   return 'Not an equation, so I left it out.';
 }
 

@@ -90,7 +90,8 @@ function apply(lines) {
   const checked = checkWorking(lines);
   $('how').hidden = true;
   $('fix').hidden = true;          // the correction belongs only to a proved break
-  if (checked.bad >= 0) proved(lines, checked);
+  if (checked.bad >= 0 && checked.second >= 0) twoProblems(lines, checked);
+  else if (checked.bad >= 0) proved(lines, checked);
   else if (checked.results.some(r => r.verdict === 'unchecked')) unchecked(lines, checked);
   else sound(checked);
   renumber();                      // the numbers follow the text, not the photo
@@ -218,6 +219,20 @@ async function readPhoto(href) {
 }
 const NEXT = { go: 'Check another photo' };
 
+/* ───────── two problems in one photo ───────── */
+function twoProblems(lines, { results, bad }) {
+  const r = results[bad];
+  screen('break', {
+    title: 'This looks like two problems in one photo.',
+    body: [
+      para(`Line ${r.line} starts again from its own equation, and the lines from there hang together, so I haven’t called it a mistake.`),
+      para('I check one equation per photo. Photograph that one on its own and I can check it properly.'),
+    ],
+    plate: `Line ${r.line} starts a second problem`,
+    ...NEXT,
+  });
+}
+
 /* ───────── a proved break ───────── */
 function proved(lines, { results, bad }) {
   const r = results[bad];
@@ -243,7 +258,7 @@ function proved(lines, { results, bad }) {
   const guess = lines[bad].guess || lines.hypothesis;
   if (guess) body.push(para(`A guess at what happened, not proved: ${guess}`));
   screen('break', { title: `Line ${r.line} does not follow from line ${r.from}.`, body, plate: `Line ${r.line}, tested with ${solid(value)}`, ...NEXT });
-  whiteboard(lines, r, bad);
+  whiteboard(lines, r, bad, results);
   if (box) play([{ op: 'path', id: 'ring', color: 'red', width: 7, d: ring(box) }]);
   else placeLine(lines[bad].text);   // one follow-up for this one line, then the honest message
 }
@@ -275,13 +290,18 @@ async function placeLine(text) {
 }
 const list = n => (n.length > 1 ? `lines ${n.slice(0, -1).join(', ')} and ${n.at(-1)}` : `line ${n[0]}`);
 
-function whiteboard(lines, r, bad) {
+function whiteboard(lines, r, bad, results) {
   $('fixTitle').textContent = `From line ${r.from}, it goes like this`;
   const heads = el('li', 'heads');
   heads.append(el('span'), el('span', '', 'Your steps'), el('span', '', 'Correction'), el('span', '', 'What to do'));
+  // On a phone the table stacks, so the labels sit above it rather than in columns.
+  if (matchMedia('(max-width:900px)').matches) heads.style.display = 'block';
   let n = 0;
   const yours = lines.map(l => ({ ...l, no: isStep(l) ? ++n : null })).slice(bad).filter(l => l.readable && l.no);
-  const rows = [[r.from, r.prevText, '', 'This line is fine.']];
+  // Say a line is fine only when it was actually checked.
+  const prev = results?.find(x => x.index === r.prevIndex);
+  const fine = prev && prev.verdict === 'agrees' ? 'This line is fine.' : 'I couldn’t check this line.';
+  const rows = [[r.from, r.prevText, '', fine]];
   for (let i = 0; i < Math.max(yours.length, r.correction.length); i++) {
     const right = r.correction[i] ?? '';
     rows.push([yours[i]?.no ?? '', yours[i]?.text ?? '', right, right && advice(i ? r.correction[i - 1] : lines[r.prevIndex].text, right)]);
