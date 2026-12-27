@@ -1,4 +1,4 @@
-import { findFirstBreak, correctionFor, verifyCorrection, parseLine, substitute, fText, isNote } from './lib/linear.js';
+import { findFirstBreak, correctionFor, verifyCorrection, parseLine, substitute, fText, isStep } from './lib/linear.js';
 
 const $ = s => document.querySelector(s);
 const MAX_EDGE = 1400;
@@ -106,11 +106,11 @@ async function analyse() {
 function stepNumbers() {
   const out = [];
   let n = 0;
-  for (const line of state.lines) out.push(isNote(line.text) ? null : ++n);
+  for (const line of state.lines) out.push(isStep(line.text) ? ++n : null);
   return out;
 }
 function previousStep(i) {
-  for (let j = i - 1; j >= 0; j--) if (!isNote(state.lines[j].text)) return j;
+  for (let j = i - 1; j >= 0; j--) if (isStep(state.lines[j].text)) return j;
   return -1;
 }
 
@@ -146,7 +146,7 @@ function renderLines() {
   });
   const steps = nums.filter(v => v !== null).length;
   $('#readingHead').textContent = 'This is what I read';
-  $('#readingNote').textContent = `${steps} line${steps === 1 ? '' : 's'} of working${steps === state.lines.length ? '' : ` and ${state.lines.length - steps} heading`}. Fix anything I got wrong. The check below reads these lines, not the photo, and updates as you type.`;
+  $('#readingNote').textContent = `${steps} line${steps === 1 ? '' : 's'} of working${steps === state.lines.length ? '' : ` and ${state.lines.length - steps} heading${state.lines.length - steps === 1 ? '' : 's'}`}. Fix anything I got wrong. The check below reads these lines, not the photo, and updates as you type.`;
   $('#readError').hidden = true;
 }
 
@@ -176,7 +176,7 @@ function renderVerdict(result, texts) {
 
   if (result.verdict === 'break') {
     const nums = stepNumbers();
-    const prevArray = previousStep(result.index);
+    const prevArray = result.prevIndex ?? previousStep(result.index);
     const badIdx = nums[result.index];            // the number the student would count to
     const prevIdx = prevArray >= 0 ? nums[prevArray] : 0;
     const card = el('div', 'card bad');
