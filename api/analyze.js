@@ -1,5 +1,7 @@
 // The only serverless function. It reads handwriting and nothing else.
 // It never decides that a line is wrong: the checker in lib/linear.js does that, in the browser.
+import { normaliseBox } from '../lib/boxes.js';
+
 export const config = { maxDuration: 30 };
 
 const MODEL = process.env.MODEL_NAME || 'gemini-3.5-flash-lite';
@@ -62,6 +64,8 @@ export default async function handler(req, res) {
   if (typeof body === 'string') { try { body = JSON.parse(body); } catch { return res.status(400).json({ error: 'The request was not valid JSON.' }); } }
   const image = body?.image;
   const mimeType = body?.mimeType || 'image/jpeg';
+  const width = Number(body?.width) || 0;      // the size the browser actually sent
+  const height = Number(body?.height) || 0;
   if (typeof image !== 'string' || !image) return res.status(400).json({ error: 'No image arrived. Choose a photo and try again.' });
   if (image.length > MAX_BASE64) return res.status(413).json({ error: 'That photo is still too large after shrinking. Try again, or crop it to the working.' });
   if (!/^image\/(jpeg|png|webp|heic|heif)$/.test(mimeType)) return res.status(415).json({ error: 'That file type cannot be read. Use a JPEG or PNG photo.' });
@@ -78,8 +82,8 @@ export default async function handler(req, res) {
       temperature: 0,
       responseMimeType: 'application/json',
       responseSchema: SCHEMA,
-      // No thinkingConfig: gemini-3.5-flash-lite rejects thinkingBudget 0 with
-      // INVALID_ARGUMENT, and the reading works without it. Measured on the sample.
+      // No thinkingConfig here: gemini-3.5-flash-lite rejects thinkingBudget with
+      // 400 INVALID_ARGUMENT, which turned every live request into a 502.
     },
   };
 
@@ -113,9 +117,9 @@ export default async function handler(req, res) {
     .map(l => ({
       text: typeof l?.text === 'string' ? l.text.trim() : '',
       readable: l?.readable !== false,
-      box: Array.isArray(l?.box) && l.box.length === 4 && l.box.every(n => typeof n === 'number' && n >= 0 && n <= 1.001)
-        ? l.box.map(n => Math.min(1, Math.max(0, n)))
-        : null,
+      // The model is asked for fractions and sometimes answers in pixels; both are
+      // accepted here so that a real position is never thrown away over its units.
+      box: normaliseBox(l?.box, width, height),
     }))
     .filter(l => l.text);
 
