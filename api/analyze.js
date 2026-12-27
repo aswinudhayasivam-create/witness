@@ -78,7 +78,8 @@ export default async function handler(req, res) {
       temperature: 0,
       responseMimeType: 'application/json',
       responseSchema: SCHEMA,
-      thinkingConfig: { thinkingBudget: 0 },
+      // No thinkingConfig: gemini-3.5-flash-lite rejects thinkingBudget 0 with
+      // INVALID_ARGUMENT, and the reading works without it. Measured on the sample.
     },
   };
 
