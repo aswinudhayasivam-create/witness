@@ -119,7 +119,7 @@ function idle(note) {
   clearResult();
   screen('idle', {
     title: note ?? 'Find where a student’s working turned.',
-    body: [para(note ? 'Try a JPEG or PNG photo.' : 'For teachers and tutors: photograph a student’s handwritten working. Witness finds every line that doesn’t follow, proves each with a number, and shows the steps that should be there.')],
+    body: [para(note ? 'Try a JPEG or PNG photo.' : 'For teachers and tutors: photograph a student’s handwritten working. Witness finds the lines that don’t follow, proves each with a number, and shows the steps that should be there.')],
     go: 'Add a photo',
   });
 }

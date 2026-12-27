@@ -101,6 +101,8 @@ export function advice(before, after) {
   if (scaled && Number(r.d) === 1 && !one(r)) return `Multiply both sides by ${show(r)}.`;
   const k = apart(p), m = apart(q);
   if (scaled && one(r)) return k && one(k) && !/[+*/(]|\d\s*[-\u2212]/.test(before) ? 'This was already the answer.' : 'Work out each side fully.';
+  // A fractional coefficient is cleared by multiplying, not by dividing by the fraction.
+  if (k && m && Number(k.d) !== 1) return `Multiply both sides by ${show({ n: k.d, d: k.n })}.`;
   if (k && m) return `Divide both sides by ${show(over(k, m))}.`;
   if (m) return `Get ${q.name} on one side and the numbers on the other.`;
   return 'Work out each side fully before moving anything.';
