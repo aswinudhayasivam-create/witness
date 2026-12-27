@@ -1,6 +1,6 @@
 // The only serverless function. It reads handwriting and nothing else.
 // It never decides that a line is wrong: the checker in lib/linear.js does that, in the browser.
-import { normaliseBox } from '../lib/boxes.js';
+import { normaliseBox } from '../public/lib/boxes.js';
 
 export const config = { maxDuration: 30 };
 
