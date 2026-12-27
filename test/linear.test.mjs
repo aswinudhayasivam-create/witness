@@ -225,3 +225,22 @@ test('an arrow before a line and a tick after it are not part of the equation', 
   assert.equal(fText(parseLine('x = 4 ✓').b), '-4');
   assert.equal(findFirstBreak(['3x = 12', '=> x = 4']).verdict, 'clean');
 });
+
+test('a rounded answer is not called wrong, and a real slip still is', () => {
+  assert.equal(findFirstBreak(['6x = 10', '2x = 3.33']).verdict, 'partial');   // rounding, left unchecked
+  assert.equal(findFirstBreak(['6x = 10', '2x = 4']).verdict, 'break');
+});
+
+test('a question number does not stop the check', () => {
+  for (const lead of ['1) ', '(a) ', 'Q1. ', 'Q4 ', '3) ']) {
+    assert.equal(fText(parseLine(lead + '3x = 15').b), '-15', lead);
+    assert.equal(findFirstBreak([lead + '3x + 5 = 20', '3x = 15']).verdict, 'clean', lead);
+  }
+});
+
+test('a line nobody could read is still a line, and it is reported', () => {
+  const r = findFirstBreak([{ text: '3x = 15' }, { text: '', readable: false }, { text: 'x = 5' }]);
+  assert.equal(r.verdict, 'partial');
+  assert.ok(r.problems.some(p => p.index === 1), JSON.stringify(r.problems));
+  assert.equal(isStep({ text: '', readable: false }), true, 'it must be numbered, not dropped');
+});

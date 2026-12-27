@@ -329,6 +329,22 @@ const say = page => page.evaluate(() => document.getElementById('verdict').inner
   await page.context().close();
 }
 
+// 13. correcting a line the reader could not make out makes it checkable
+{
+  const page = await open({ lines: [
+    { text: '3x = 15', readable: true, box: box(0.2) },
+    { text: 'x = 1S', readable: false, box: box(0.5) },
+  ] });
+  await page.click('#sample');
+  await page.waitForSelector('body[data-state="unchecked"]', { timeout: 20000 });
+  const row = page.locator('#read b').nth(1);
+  await row.fill('x = 5');
+  await page.waitForSelector('body[data-state="sound"]', { timeout: 8000 });
+  const title = await page.evaluate(() => document.getElementById('title').textContent);
+  assert.match(title, /Every line follows/, `after correcting a faint line: ${title}`);
+  await page.context().close();
+}
+
 await browser.close();
 server.close();
 console.log(problems.length ? 'PROBLEMS:\n' + problems.join('\n') : 'no console or page errors');

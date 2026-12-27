@@ -74,10 +74,10 @@ test('bad requests are refused with a readable reason', async () => {
 test('an upstream failure and a quota refusal stay distinguishable', async () => {
   globalThis.fetch = async () => ({ ok: false, status: 429, json: async () => ({ error: { message: 'quota' } }) });
   assert.equal((await call({ image: 'AAAA' })).code, 429);
-  globalThis.fetch = async () => ({ ok: false, status: 400, json: async () => ({ error: { message: 'API key not valid' } }) });
+  globalThis.fetch = async () => ({ ok: false, status: 403, json: async () => ({ error: { message: 'API key not valid' } }) });
   const r = await call({ image: 'AAAA' });
   assert.equal(r.code, 502);
-  assert.match(r.body.error, /API key not valid/);
+  assert.match(r.body.error, /not set up correctly|refused the request/, r.body.error);
   globalThis.fetch = async () => { throw Object.assign(new Error('x'), { name: 'TimeoutError' }); };
   assert.equal((await call({ image: 'AAAA' })).code, 504);
 });
@@ -100,7 +100,7 @@ test('two 503s give the mapped error, not a loop', async () => {
   const r = await call({ image: 'AAAA' });
   assert.equal(calls, 2, 'two attempts maximum');
   assert.equal(r.code, 502);
-  assert.match(r.body.error, /overloaded/);
+  assert.match(r.body.error, /busy/, r.body.error);
 });
 
 test('a 400 is permanent and is not retried', async () => {
@@ -162,4 +162,14 @@ test('an ordinary error is not reported as a spent quota', async () => {
   assert.doesNotMatch(r.body.error, /quota/, r.body.error);
   globalThis.fetch = async () => ({ ok: false, status: 429, json: async () => ({ error: { message: 'You exceeded your current quota' } }) });
   assert.equal((await call({ image: 'AAAA' })).code, 429);
+});
+
+test('a line the reader could not make out is kept, not dropped', async () => {
+  globalThis.fetch = async () => reply([
+    { text: '3x = 15', readable: true, box: [0.1, 0.2, 0.4, 0.28] },
+    { text: '', readable: false, box: [0.1, 0.4, 0.4, 0.48] },
+  ]);
+  const r = await call({ image: 'AAAA', mimeType: 'image/jpeg', width: 1100, height: 760 });
+  assert.equal(r.body.lines.length, 2, JSON.stringify(r.body.lines));
+  assert.equal(r.body.lines[1].readable, false);
 });
