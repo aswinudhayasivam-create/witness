@@ -133,6 +133,7 @@ code{font:500 15px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;back
 .probs{margin:6px 0 10px;padding-left:1.15em;font-size:14.5px}
 .probs li{margin:.3em 0}
 .scope{margin-top:14px}
+.live{margin:10px 0 0;font-size:13px}
 .privacy{margin-top:22px;border-top:1px solid var(--rule);padding-top:12px}
 
 .boardwrap{margin-top:36px}

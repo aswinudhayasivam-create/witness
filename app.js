@@ -4,7 +4,8 @@ const $ = s => document.querySelector(s);
 const MAX_EDGE = 1400;
 const QUALITY = 0.82;
 
-const state = { dataUrl: null, base64: null, mimeType: 'image/jpeg', lines: [], analysis: null, board: null };
+const state = { dataUrl: null, base64: null, mimeType: 'image/jpeg', lines: [], analysis: null, board: null, checked: false };
+let editTimer = null;
 
 /* ---------- tabs ---------- */
 function setTab(n) {
@@ -89,6 +90,7 @@ async function analyse() {
     state.lines = data.lines.map(l => ({ text: l.text, readable: l.readable !== false, box: l.box }));
     renderLines();
     setTab(2);
+    runCheck();            // the reading is shown and editable; the verdict appears beside it
   } catch (err) {
     $('#lineList').innerHTML = '';
     showReadError(err.message);
@@ -107,7 +109,12 @@ function renderLines() {
     const input = document.createElement('input');
     input.type = 'text'; input.value = line.text; input.spellcheck = false;
     input.setAttribute('aria-label', `Line ${i + 1}, as read from your photo`);
-    input.addEventListener('input', () => { state.lines[i].text = input.value; li.classList.remove('flagged'); });
+    input.addEventListener('input', () => {
+      state.lines[i].text = input.value;
+      li.classList.remove('flagged');
+      clearTimeout(editTimer);
+      editTimer = setTimeout(() => { if (state.checked) runCheck(); }, 350);
+    });
     li.append(n, input);
     if (!line.readable) {
       const flag = document.createElement('span');
@@ -119,23 +126,31 @@ function renderLines() {
     list.append(li);
   });
   $('#readingHead').textContent = 'This is what I read';
-  $('#readingNote').textContent = `${state.lines.length} line${state.lines.length === 1 ? '' : 's'}. Fix anything I got wrong — the check uses these, not the photo.`;
+  $('#readingNote').textContent = `${state.lines.length} line${state.lines.length === 1 ? '' : 's'}. Fix anything I got wrong. The check below reads these lines, not the photo, and updates as you type.`;
   $('#readError').hidden = true;
 }
 
 /* ---------- the check ---------- */
 function runCheck() {
+  state.checked = true;
   const texts = state.lines.map(l => l.text.trim()).filter(Boolean);
   const result = findFirstBreak(texts);
   renderVerdict(result, texts);
+  $('#checkBtn').textContent = 'Check again';
   setTab(result.verdict === 'break' ? 3 : 2);
   if (result.verdict === 'break') drawBreak(result, texts);
-  else hideCircle();
+  else {
+    hideCircle();
+    clearBoard();
+    $('#shotCaption').textContent = result.verdict === 'partial'
+      ? 'Nothing is circled: the check could not test every line.'
+      : 'Nothing is circled: every line follows from the one above it.';
+  }
 }
 
 function renderVerdict(result, texts) {
   const v = $('#verdict');
-  $('#paneReading').hidden = true;
+  $('#paneReading').hidden = false;
   $('#paneVerdict').hidden = false;
   v.innerHTML = '';
 
@@ -291,6 +306,14 @@ function lessonFor(board) {
   return { title: 'Where it breaks', question: '', steps };
 }
 
+function clearBoard() {
+  state.board = null;
+  const wrap = $('#boardwrap');
+  wrap.hidden = true;
+  const win = $('#board').contentWindow;
+  if (win && win.__ready) win.postMessage({ type: 'ffs-lesson', lesson: { steps: [] }, clear: true }, '*');
+}
+
 function drawBoard() {
   if (!state.board) return;
   const wrap = $('#boardwrap');
@@ -324,6 +347,6 @@ $('#sampleBtn').addEventListener('click', async e => {
   } catch (err) { showReadError(err.message); }
 });
 $('#checkBtn').addEventListener('click', runCheck);
-$('#editBtn').addEventListener('click', () => { $('#paneVerdict').hidden = true; $('#paneReading').hidden = false; setTab(2); });
+$('#editBtn')?.addEventListener('click', () => { $('#paneVerdict').hidden = true; $('#paneReading').hidden = false; setTab(2); });
 $('#againBtn').addEventListener('click', () => location.reload());
 $('#restartBtn').addEventListener('click', () => location.reload());
