@@ -159,10 +159,27 @@ function clean(raw) {
   let t = withoutLead(raw);
   t = t.replace(/^(?:=>|->|→|⇒|∴)\s*/, '');
   t = t.replace(/[\s.,;]*[✓✔√]+\s*$/, '');
+  // A note written the way a student writes one: the operator sits against its number, "9 +3".
+  // Arithmetic written out has a space on both sides ("3 + 5"), so the two are distinguishable.
+  const noteCut = t.replace(COMPACT_TAIL, '').trim();
+  if (noteCut.split('=').length === 2 && noteCut.split('=')[1].trim()) t = noteCut;
   return t.replace(ASIDE, '$1').trim();
 }
+// The note must follow an operand, not the equals sign: "= -4" is arithmetic, "12 /4" is a note.
+const COMPACT_TAIL = /(?<=[0-9)])[ \t]+[+\-\u00d7*\u00f7\/]\d+(?:[.,]\d+)?\s*$/;
 // A side note needs a gap before it and no operator: "11 (-3)" is a note, "3(5)" and "10 - (-3)" are sums.
 const ASIDE = /(=.*[^\s+\-*\/=(×÷·−–—])\s+(?:[-–—]{2,}\s*)?\([^()=a-zA-Z]*\)\s*$/;
+
+// A margin note without brackets: a trailing operator and number, separated from the sum, as in
+// "4x = 12 /4" or "4x - 3 = 9 +3". Returns the line with the fragment set aside.
+const NOTE_TAIL = /(?<=[0-9)])[ \t]+([+\-\u00d7*\u00f7\/])\s*(\d+(?:[.,]\d+)?)\s*$/;
+export function noteFree(text) {
+  const t = String(text ?? '');
+  const m = t.match(NOTE_TAIL);
+  if (!m) return null;
+  const cut = t.slice(0, m.index).trim();
+  return cut.includes('=') ? cut : null;
+}
 
 // The other honest ways to read a line whose label or side note could be part of the sum.
 function otherReadings(text, same) {
@@ -272,7 +289,7 @@ export function walk(lines) {
       continue;
     }
     if (notes[i]) { results.push({ line: i + 1, from: 0, verdict: 'note' }); continue; }
-    const cur = parsed[i];
+    let cur = parsed[i];
     if (!cur.ok) {
       results.push({ line: i + 1, from: prevIdx + 1, verdict: 'unchecked', why: cur.reason });
       problems.push({ index: i, uncheckable: true, reason: cur.reason });
@@ -280,7 +297,7 @@ export function walk(lines) {
     }
     if (prevIdx < 0) { results.push({ line: i + 1, from: 0, verdict: 'start' }); prevIdx = i; continue; }
 
-    const prev = parsed[prevIdx];
+    let prev = parsed[prevIdx];
     const base = { line: i + 1, from: prevIdx + 1 };
     try {
     if (!prev.ok) {
@@ -309,12 +326,42 @@ export function walk(lines) {
       problems.push({ index: i, uncheckable: true, reason: why });
       prevIdx = i; continue;
     }
-    const cmp = sameSolution(prev, cur);
+    // A trailing "+3" or "/4" may be a margin note or part of the sum, on either line. Read both
+    // ways and let the two lines agree: a student's line only makes sense one way.
+    const readings = (text, p) => {
+      const out = [p];
+      const cut = noteFree(text);
+      if (cut) { const alt = parseLine(cut); if (alt.ok) out.push(alt); }
+      return out;
+    };
+    const prevVars = readings(textOf(lines[prevIdx]), prev);
+    const curVars = readings(textOf(lines[i]), cur);
+    let best = null, checkable = 0, combos = 0, cmp = null;
+    for (const pv of prevVars) for (const cv of curVars) {
+      const r = sameSolution(pv, cv);
+      combos += 1;
+      if (!r.checkable) continue;
+      checkable += 1;
+      if (r.same && !best) best = { pv, cv, r };
+    }
+    if (best) { prev = best.pv; cur = best.cv; cmp = best.r; }
+    else {
+      cmp = sameSolution(prev, cur);
+      // No reading of the two lines agrees, and at least one reading could not be checked:
+      // that is a line we cannot judge, not a mistake.
+      if (checkable < combos) {
+        const why = 'a number at the end of a line could be a margin note or part of the sum';
+        results.push({ ...base, verdict: 'unchecked', why });
+        problems.push({ index: i, uncheckable: true, reason: why });
+        prevIdx = i; continue;
+      }
+    }
     if (!cmp.checkable) {
       results.push({ ...base, verdict: 'unchecked', why: cmp.reason });
       problems.push({ index: i, uncheckable: true, reason: cmp.reason });
       prevIdx = i; continue;
     }
+    // If the verdict depends on which honest reading of a bracketed note we chose, it is not proved.
     if (readingDecides(textOf(lines[prevIdx]), textOf(lines[i]), prev, cur, cmp.same)) {
       const why = 'a number at the edge of the line could be a label, a side note or part of the sum';
       results.push({ ...base, verdict: 'unchecked', why });
