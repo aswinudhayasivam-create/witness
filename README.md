@@ -6,7 +6,7 @@ A tool for teachers and tutors. Photograph a student's handwritten working: Witn
 
 ![The start: a photo, the sample, and the privacy warning](docs/idle.png)
 
-It is for one-variable linear equations, and it only ever states what it can prove.
+It checks one linear equation per photo, in one letter, with no powers, and it only ever states what it can prove.
 
 ## Why it exists
 
