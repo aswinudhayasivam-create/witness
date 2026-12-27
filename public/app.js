@@ -31,6 +31,7 @@ function showReading(lines = []) {
   let n = 0;
   $('read').replaceChildren(...rows.map((l, i) => {
     const li = el('li'), s = el('span');
+    li.dataset.i = i;
     const step = l ? isStep(l) : false;
     if (step) n += 1;
     li.append(el('i', '', step ? n : ''), s);
@@ -47,6 +48,24 @@ function showReading(lines = []) {
     return li;
   }));
 }
+// An edit can turn a heading into an equation or back, so the numbers and notes are redone.
+function renumber() {
+  if (!currentLines) return;
+  let n = 0;
+  for (const li of $('read').children) {
+    const l = currentLines[Number(li.dataset.i)];
+    if (!l) continue;
+    const step = isStep(l);
+    if (step) n += 1;
+    li.firstChild.textContent = step ? n : '';
+    const span = li.lastChild, note = span.querySelector('small');
+    const want = !l.readable ? 'My best guess. This line is hard to read.'
+      : !l.text.includes('=') ? 'Not an equation, so I left it out.' : '';
+    if (!want && note) note.remove();
+    else if (want && !note) span.append(el('small', '', want));
+    else if (want && note.textContent !== want) note.textContent = want;
+  }
+}
 function clearResult() { currentLines = null; $('fix').hidden = true; $('how').hidden = false; showReading(); }
 // One character fixed by hand is cheaper than a wrong circle, so an edit re-runs the check.
 function queueCheck() {
@@ -61,6 +80,7 @@ function apply(lines) {
   if (checked.bad >= 0) proved(lines, checked);
   else if (checked.results.some(r => r.verdict === 'unchecked')) unchecked(lines, checked);
   else sound(checked);
+  renumber();                      // the numbers follow the text, not the photo
 }
 
 /* ───────── screens ───────── */
@@ -154,7 +174,14 @@ async function readPhoto(href) {
   const r = await fetch('/api/analyze', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ image: href.slice(href.indexOf(',') + 1) }),
+    // width and height are the size actually sent: the model sometimes answers boxes in
+    // pixels, and the server can only turn those into fractions with the real image size.
+    body: JSON.stringify({
+      image: href.slice(href.indexOf(',') + 1),
+      mimeType: 'image/jpeg',
+      width: photo.w,
+      height: photo.h,
+    }),
   });
   const data = await r.json().catch(() => ({}));
   if (!r.ok || !Array.isArray(data.lines)) throw { shown: data.error ?? 'The server had a problem. Try again.' };
@@ -250,7 +277,7 @@ function unchecked(lines, { results }) {
 }
 function sound({ results }) {
   const ok = results.filter(r => r.verdict === 'agrees'), last = ok.at(-1);
-  if (!last) screen('sound', { title: 'There’s only one line here.', body: [para('I compare each line with the one before it, so I need at least two.')], ...NEXT });
+  if (!last) screen('sound', { title: 'There’s nothing for me to compare.', body: [para('I need at least two equations, one under the other, before I can check a step. What I read is listed below, so you can see what I made of the page.')], ...NEXT });
   else screen('sound', { title: 'Every line follows.', body: [para(`I put ${solid(`${last.name} = ${show(last.value)}`)} into each line, and both sides agreed every time.`), para('I can’t tell whether line 1 was copied correctly from the question.')], ...NEXT });
 }
 
