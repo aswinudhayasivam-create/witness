@@ -136,11 +136,29 @@ async function placeLine({ image, mimeType, width, height, text }, key) {
   return null;
 }
 
+// A brake on one visitor using up the free quota. Memory is per server instance, so this slows
+// abuse rather than stopping it: also set a rate limit rule in the Vercel firewall.
+const seen = new Map();
+const LIMIT = 12, WINDOW_MS = 60_000;
+function tooMany(req) {
+  const who = String(req.headers?.['x-forwarded-for'] ?? '').split(',')[0].trim();
+  if (!who) return false;
+  const now = Date.now(), recent = (seen.get(who) ?? []).filter(t => now - t < WINDOW_MS);
+  recent.push(now);
+  if (seen.size > 5000) seen.clear();
+  seen.set(who, recent);
+  return recent.length > LIMIT;
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
     return res.status(405).json({ error: 'Use POST.' });
   }
+  // Browsers send this header themselves, so another site cannot use this page's key.
+  const from = req.headers?.['sec-fetch-site'];
+  if (from && from !== 'same-origin') return res.status(403).json({ error: 'This only works from the Witness page.' });
+  if (tooMany(req)) return res.status(429).json({ error: 'Too many checks in a minute. Wait a moment and try again.' });
   const key = process.env.MODEL_API_KEY;
   if (!key) return res.status(500).json({ error: 'The server has no model key configured, so nothing can be read. This is a setup problem, not a problem with your photo.' });
 
@@ -211,7 +229,7 @@ export default async function handler(req, res) {
   let parsed;
   try { parsed = JSON.parse(text); } catch { return res.status(502).json({ error: 'The reading came back in a shape I could not use. Try again.' }); }
 
-  const lines = (Array.isArray(parsed.lines) ? parsed.lines : [])
+  const lines = (Array.isArray(parsed?.lines) ? parsed.lines : [])
     .map(l => ({
       text: typeof l?.text === 'string' ? l.text.trim() : '',
       readable: l?.readable !== false,
@@ -225,7 +243,7 @@ export default async function handler(req, res) {
 
   return res.status(200).json({
     lines,
-    hypothesis: typeof parsed.hypothesis === 'string' ? parsed.hypothesis.trim().slice(0, 240) : '',
+    hypothesis: typeof parsed?.hypothesis === 'string' ? parsed.hypothesis.trim().slice(0, 240) : '',
     model: MODEL,
   });
 }
