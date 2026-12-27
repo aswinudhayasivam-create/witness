@@ -54,7 +54,12 @@ function showReading(lines = []) {
       // Enter ends the edit and puts the phone's keyboard away.
       b.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); b.blur(); } });
       b.setAttribute('aria-label', step ? `Line ${n} as read from your photo. You can correct it.` : 'A line of context. You can correct it.');
-      b.addEventListener('input', () => { l.text = b.textContent; queueCheck(); });
+      b.addEventListener('input', () => {
+        l.text = b.textContent.trim();
+        l.readable = true;             // the student has read it, so it can be checked now
+        if (currentLines) currentLines.hypothesis = '';   // the guess was about the old reading
+        queueCheck();
+      });
       s.append(b);
       if (!l.readable) s.append(el('small', '', 'My best guess. This line is hard to read.'));
       else if (label(l.text)) s.append(el('small', '', label(l.text)));
