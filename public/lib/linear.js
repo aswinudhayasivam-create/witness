@@ -27,7 +27,7 @@ const fNum = a => a.n / a.d;
 // ---------- tokeniser ----------
 const NORMALISE = [
   [/[\u2212\u2013\u2014]/g, '-'], [/[\u00d7\u22c5\u00b7]/g, '*'], [/[\u00f7]/g, '/'],
-  [/\u221a/g, 'sqrt'], [/[,\s]+$/g, ''], [/^[.\s]+/, ''],
+  [/\u221a/g, 'sqrt'], [/[,\s]+$/g, ''],
 ];
 function tokenise(src) {
   let s = String(src).replace(/^\s*(=>|⇒|→|∴|hence|so)\s*/i, '');
@@ -135,8 +135,21 @@ export function parseLine(text) {
   try { return parseLineInner(text); }
   catch (e) { if (e instanceof TooBig) return { ok: false, reason: 'its numbers are too large for this check to stay exact' }; throw e; }
 }
+// An arrow before the line, a tick after it, or a bracketed aside in the margin: none of
+// these is part of the equation, and all of them used to change what the line said.
+function clean(raw) {
+  let t = String(raw ?? '').trim();
+  t = t.replace(/^(?:=>|->|→|⇒|∴)\s*/, '');
+  t = t.replace(/[\s.,;]*[✓✔√]+\s*$/, '');
+  const aside = /\s*[-–—]*\s*\([^()=a-zA-Z]*\)\s*$/;
+  if (aside.test(t)) {
+    const cut = t.replace(aside, '').trim();
+    if (cut.includes('=')) t = cut;
+  }
+  return t;
+}
 function parseLineInner(text) {
-  let raw = String(text ?? '').trim();
+  let raw = clean(text);
   // "check: 3(5) + 5 = 20" is a labelled line, not a different kind of line.
   const labelled = raw.replace(/^[A-Za-z][A-Za-z .'-]{0,24}:\s*/, '');
   if (labelled !== raw && labelled.includes('=')) raw = labelled;
@@ -206,7 +219,7 @@ export function substitute(p, value) {
 export function walk(lines) {
   const parsed = lines.map(l => parseAny(l));
   const kinds = lines.map(l => kindOf(textOf(l)));
-  const notes = kinds.map(k => k === 'note' || k === 'check');   // context, not working
+  const notes = kinds.map(k => k === 'note' || k === 'check' || k === 'identity');   // context, not working
   const results = [];
   const problems = [];
   let prevIdx = -1, bad = -1, breakInfo = null;
@@ -333,7 +346,10 @@ export function kindOf(text) {
   if (isLabelledCheck(t)) return 'check';
   const p = parseLine(t);
   if (!p.ok) return 'unreadable';
-  if (p.variable) return 'step';
+  if (p.variable) {
+    // "2(x+1) = 2x + 2" is true whatever x is: it restates the line above, it does not advance.
+    return isZero(p.a.n) && isZero(p.b.n) ? 'identity' : 'step';
+  }
   return isZero(p.a.n) && isZero(p.b.n) ? 'check' : 'falsecheck';
 }
 
