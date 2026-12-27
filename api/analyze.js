@@ -9,9 +9,12 @@ const ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models';
 const MAX_BASE64 = 3_500_000; // ~2.6 MB of image; the browser shrinks photos well below this
 // One retry, never more: a live run met a 503 "high demand" and the visitor saw a failure.
 // 12 s then 8 s, plus the pause, stays inside the 30 s function cap.
-const ATTEMPT_TIMEOUTS = [12_000, 8_000];
+const ATTEMPT_TIMEOUTS = [20_000, 7_000];   // a slow-but-fine read must not be cut off
 const RETRY_STATUS = new Set([429, 500, 502, 503, 504]);   // 400 and 413 are permanent
-const BACKOFF_MS = 700;
+const BACKOFF_MS = 500;
+// The follow-up that places one line. One attempt, short: the main read may already have
+// used 20.7 s of the function's 30 s, and a missing circle is not worth a timeout.
+const BOX_TIMEOUT = 4_000;   // two attempts, plus the pause, still well inside the cap
 
 const SCHEMA = {
   type: 'OBJECT',
@@ -73,6 +76,38 @@ async function askGemini(request, key, ms) {
   }
 }
 
+const BOX_PROMPT = (text, again) => `This image contains handwritten school mathematics. Exactly one line of the working reads: ${text}
+
+Give the tight bounding box of that one line${again ? ', as whole numbers on a 0 to 1000 grid of the image width and height, [left, top, right, bottom]' : ', as fractions of the image size: [left, top, right, bottom], each a number between 0 and 1'}. Do not include any other line. If you cannot find that line, return {"box": null}.
+
+Return JSON only.`;
+
+const BOX_SCHEMA = {
+  type: 'OBJECT',
+  properties: { box: { type: 'ARRAY', description: 'Tight box of the one line: [left, top, right, bottom] as fractions of image width and height, or null.', items: { type: 'NUMBER' } } },
+  required: ['box'],
+};
+
+// One line, one box. Never a verdict, and never more than one attempt.
+async function placeLine({ image, mimeType, width, height, text }, key) {
+  // Two attempts at most, and the second asks a slightly different way (a 0..1000 grid rather
+  // than fractions), because asking the same question twice the same way rarely helps.
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const request = {
+      contents: [{ role: 'user', parts: [{ inlineData: { mimeType, data: image } }, { text: BOX_PROMPT(text, attempt > 0) }] }],
+      generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: BOX_SCHEMA },
+    };
+    const call = await askGemini(request, key, BOX_TIMEOUT);
+    if (call.error || !call.upstream?.ok) { if (attempt === 0) await new Promise(d => setTimeout(d, 300)); continue; }
+    const said = call.payload?.candidates?.[0]?.content?.parts?.map(p => p.text).filter(Boolean).join('') || '';
+    let box = null;
+    try { box = normaliseBox(JSON.parse(said)?.box, width, height); } catch { box = null; }
+    if (box) return box;
+    if (attempt === 0) await new Promise(d => setTimeout(d, 300));
+  }
+  return null;
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
@@ -90,6 +125,15 @@ export default async function handler(req, res) {
   if (typeof image !== 'string' || !image) return res.status(400).json({ error: 'No image arrived. Choose a photo and try again.' });
   if (image.length > MAX_BASE64) return res.status(413).json({ error: 'That photo is still too large after shrinking. Try again, or crop it to the working.' });
   if (!/^image\/(jpeg|png|webp|heic|heif)$/.test(mimeType)) return res.status(415).json({ error: 'That file type cannot be read. Use a JPEG or PNG photo.' });
+
+  // The follow-up that places the one line the checker proved wrong. It answers with a box or
+  // with null; a failure here only costs the circle, never the verdict.
+  if (body?.mode === 'box') {
+    const text = typeof body?.text === 'string' ? body.text.trim().slice(0, 120) : '';
+    if (!text) return res.status(400).json({ error: 'No line to place.', box: null });
+    if (image.length > MAX_BASE64) return res.status(413).json({ error: 'That photo is still too large after shrinking.', box: null });
+    return res.status(200).json({ box: await placeLine({ image, mimeType, width, height, text }, key) });
+  }
 
   const request = {
     contents: [{
@@ -130,7 +174,8 @@ export default async function handler(req, res) {
 
   if (!upstream.ok) {
     const message = payload?.error?.message || `The reading service answered ${upstream.status}.`;
-    const quota = upstream.status === 429 || /quota|rate/i.test(message);
+    // "generateContent" contains "rate", so a loose pattern called every ordinary error a quota.
+    const quota = upstream.status === 429 || /RESOURCE_EXHAUSTED|quota exceeded|exceeded your (?:current )?quota|rate limit|rateLimitExceeded|too many requests/i.test(message);
     return res.status(upstream.status === 429 ? 429 : 502).json({
       error: quota ? 'The free reading quota is used up for now. Try again in a minute.' : `The reading service refused the request: ${message}`,
     });
