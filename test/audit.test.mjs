@@ -188,7 +188,22 @@ test('a margin note without brackets is set aside, and real arithmetic is kept',
   assert.equal(verdict('x/3 = 4 /3', 'x = 12'), 'unchecked');
   assert.equal(verdict('x = 3 + 5', 'x = 8'), 'sound');            // arithmetic, not a note
   assert.equal(verdict('x - 5 = 3', 'x = 3 + 5'), 'sound');
-  assert.equal(verdict('4x - 3 = 9 +3', '4x = 12 /4', 'x = 4'), 'break 3');   // a real slip is still caught
+  // Two guessed fragments and no reading that holds the page together: refused, not accused.
+  // A real slip is still caught where nothing is a guess (Case A, the sample, the bracket photo).
+  assert.equal(verdict('4x - 3 = 9 +3', '4x = 12 /4', 'x = 4'), 'unchecked');
+});
+
+test('the page decides its readings once, by which combination holds together', () => {
+  // Every operation shown on both sides, mixed spacing: 19 -4 and 15 /3 are arithmetic, and the
+  // only reading under which the whole page holds is the one where they are. Sound, not accused.
+  assert.equal(verdict('3x + 4 = 19', '3x + 4 - 4 = 19 -4', '3x = 15', '3x / 3 = 15 /3', 'x = 5'), 'sound');
+  assert.equal(verdict('3x + 4 = 19', '3x + 4 - 4 = 19 - 4', '3x = 15', '3x / 3 = 15 / 3', 'x = 5'), 'sound');
+  assert.equal(verdict('3x+4=19', '3x+4-4=19-4', '3x=15', '3x/3=15/3', 'x=5'), 'sound');
+  // Two guesses and no reading that holds: refused, with a reason on the guessed lines.
+  const c = run('4x - 3 = 9 +3', '4x = 12 /4', 'x = 4');
+  assert.equal(c.bad, -1);
+  assert.equal(c.results[1].verdict, 'unchecked');
+  assert.match(c.results[1].why, /margin note or part of the sum/);
 });
 
 test('a note guess that would change the verdict is not decided', () => {
