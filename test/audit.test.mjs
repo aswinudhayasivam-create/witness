@@ -176,14 +176,32 @@ test('a margin note without brackets is set aside, and real arithmetic is kept',
   // space after the operator is arithmetic as written ("/ 4" divides, "- 4" subtracts). That is
   // the line the engine draws, and it is what lets a real margin note be set aside while a sum is
   // never quietly dropped.
-  assert.equal(verdict('4x = 12 /4', 'x = 3'), 'sound');
+  // A single tight fragment in a whole page is a guess about that one line, so the page says it
+  // could not check rather than deciding it either way (a note written on two lines is a habit,
+  // and the chain decides: see the case below).
+  assert.equal(verdict('4x = 12 /4', 'x = 3'), 'unchecked');
   assert.equal(verdict('4x = 12 / 4', 'x = 3'), 'break 2');
-  assert.equal(verdict('4x = 12 ×2', 'x = 3'), 'sound');
-  assert.equal(verdict('4x = 12 -5', 'x = 3'), 'sound');
-  assert.equal(verdict('x/3 = 4 /3', 'x = 12'), 'sound');
+  // Each of these is one tight fragment on the whole page, so the verdict rests on that one guess
+  // and the page says it could not check: it never accuses, and it never passes on the guess.
+  assert.equal(verdict('4x = 12 ×2', 'x = 3'), 'unchecked');
+  assert.equal(verdict('4x = 12 -5', 'x = 3'), 'unchecked');
+  assert.equal(verdict('x/3 = 4 /3', 'x = 12'), 'unchecked');
   assert.equal(verdict('x = 3 + 5', 'x = 8'), 'sound');            // arithmetic, not a note
   assert.equal(verdict('x - 5 = 3', 'x = 3 + 5'), 'sound');
   assert.equal(verdict('4x - 3 = 9 +3', '4x = 12 /4', 'x = 4'), 'break 3');   // a real slip is still caught
+});
+
+test('a note guess that would change the verdict is not decided', () => {
+  // Muse's case: 2x = 12 -4 is correct arithmetic. Calling it a note would make it wrong, so the
+  // line is unchecked with a reason, never wrong.
+  const c = run('2x + 4 = 12', '2x = 12 -4', 'x = 4');
+  assert.equal(c.bad, -1);
+  assert.equal(c.results[1].verdict, 'unchecked');
+  assert.match(c.results[1].why, /margin note or part of the sum/);
+  // and the same in the other direction: a tight fragment that would hide a real slip is not a pass
+  const d = run('2x + 4 = 12', '2x + 4 = 12 -4', '2x = 4', 'x = 2');
+  assert.equal(d.bad, -1);
+  assert.equal(d.results[1].verdict, 'unchecked');
 });
 
 test('one reading per line: a line that parses as written is used as written', () => {
