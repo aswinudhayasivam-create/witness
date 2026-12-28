@@ -3,7 +3,7 @@
 // The rules — what counts as a step, when a break is proved, when a line is unchecked —
 // live in lib/linear.js and are covered by its own tests.
 
-import { walk, parseLine as parse, correctFrom, isStep, kindOf } from './lib/linear.js';
+import { walk, parseLine as parse, correctFrom, isStep, kindOf, withoutLead } from './lib/linear.js';
 
 const abs = n => (n < 0n ? -n : n);
 const gcd = (a, b) => { a = abs(a); b = abs(b); while (b) [a, b] = [b, a % b]; return a || 1n; };
@@ -124,7 +124,9 @@ export function slip(before, after) {
   const [e, f, g, h] = [q.left.a, q.left.b, q.right.a, q.right.b].map(N);
   const is = (A, B, Cc, D) => eq(e, A) && eq(f, B) && eq(g, Cc) && eq(h, D);
   const x = p.name;
-  const m = String(before).replace(/\s|\u2212/g, s => (s === '\u2212' ? '-' : '')).match(/^(-?\d+)\(([a-z])([+-]\d+)\)=(-?\d+)$/i);
+  // A problem label at the front ("2) ", "Q4) ", "3. ") is not part of the equation, so the
+  // bracket rule must see the line without it or a real bracket slip is only guessed at.
+  const m = withoutLead(before).replace(/\s|\u2212/g, s => (s === '\u2212' ? '-' : '')).match(/^(-?\d+)\(([a-z])([+-]\d+)\)=(-?\d+)$/i);
   if (m && is(+m[1], +m[3], 0, +m[4])) return `${m[1]} was multiplied by ${m[2]} but not by the other number in the bracket.`;
   if (b && !c && is(a, 0, 0, d + b)) return `A number was moved across the equals sign without changing its sign.`;
   if (c && is(a + c, 0, 0, d - b)) return `The ${x} term was moved across the equals sign without changing its sign.`;
