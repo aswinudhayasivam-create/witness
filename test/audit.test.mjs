@@ -83,6 +83,17 @@ test('a misconception is named only when the wrong rule gives exactly that line'
   assert.match(slip('-3x = 12', 'x = 4'), /sign is wrong/);
   assert.equal(slip('3x = 15', 'x = 6'), '');
 });
+test('a problem label does not stop the slip matcher', async () => {
+  const { slip } = await import('../public/checker.js');
+  // The label is not part of the equation: "2) 4(x+2)=20" carries the same bracket slip as
+  // "4(x+2)=20", and the sentence must be proved rather than left to a guess.
+  assert.match(slip('2) 4(x+2)=20', '4x+2=20'), /not by the other number in the bracket/);
+  assert.match(slip('Q4) 2(x+3)=8', '2x+3=8'), /not by the other number in the bracket/);
+  assert.match(slip('3. 2(x+3)=8', '2x+3=8'), /not by the other number in the bracket/);
+  assert.match(slip('2(x+3)=8', '2x+3=8'), /not by the other number in the bracket/);
+  assert.equal(slip('2) 3x = 15', 'x = 6'), '');
+});
+
 test('the slip sentence names the same action as the correction beside it', async () => {
   const { slip, advice } = await import('../public/checker.js');
   // Multiplying where the answer needs dividing. The sentence must not describe the inverse of
