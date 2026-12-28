@@ -1,7 +1,7 @@
 // Cases found by the audit of 27 December 2026. Each one failed before it was fixed.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkWorking, advice, label, leftOut } from '../public/checker.js';
+import { checkWorking, advice, label, leftOut, slip as slipOf } from '../public/checker.js';
 import { parseLine } from '../public/lib/linear.js';
 const run = (...t) => checkWorking(t.map(text => ({ text, readable: true })));
 const verdict = (...t) => { const c = run(...t); return c.second >= 0 ? 'two' : c.bad >= 0 ? `break ${c.results[c.bad].line}` : c.results.some(r => r.verdict === 'unchecked') ? 'unchecked' : 'sound'; };
@@ -172,13 +172,50 @@ test('a fractional coefficient is cleared by multiplying', () => {
 
 test('a margin note without brackets is set aside, and real arithmetic is kept', () => {
   assert.equal(verdict('4x - 3 = 9 +3', '4x = 12 /4', 'x = 3'), 'sound');
-  assert.equal(verdict('4x = 12 / 4', 'x = 3'), 'sound');
+  // A fragment written tight against its number is a note ("/4", "+3"); a fragment written with a
+  // space after the operator is arithmetic as written ("/ 4" divides, "- 4" subtracts). That is
+  // the line the engine draws, and it is what lets a real margin note be set aside while a sum is
+  // never quietly dropped.
+  assert.equal(verdict('4x = 12 /4', 'x = 3'), 'sound');
+  assert.equal(verdict('4x = 12 / 4', 'x = 3'), 'break 2');
   assert.equal(verdict('4x = 12 ×2', 'x = 3'), 'sound');
   assert.equal(verdict('4x = 12 -5', 'x = 3'), 'sound');
   assert.equal(verdict('x/3 = 4 /3', 'x = 12'), 'sound');
   assert.equal(verdict('x = 3 + 5', 'x = 8'), 'sound');            // arithmetic, not a note
   assert.equal(verdict('x - 5 = 3', 'x = 3 + 5'), 'sound');
   assert.equal(verdict('4x - 3 = 9 +3', '4x = 12 /4', 'x = 4'), 'break 3');   // a real slip is still caught
+});
+
+test('one reading per line: a line that parses as written is used as written', () => {
+  // Case A: line 2 is 2x + 4 = 12 - 4, which is x = 2 against line 1's x = 4. It must break,
+  // spaced or unspaced, and the reading must not change to suit the pair below it.
+  assert.equal(verdict('2x + 4 = 12', '2x + 4 = 12 - 4', '2x = 4', 'x = 2'), 'break 2');
+  assert.equal(verdict('2x+4=12', '2x+4=12-4', '2x=4', 'x=2'), 'break 2');
+  // Case B: the same shape done correctly must come back clean, spaced or unspaced.
+  assert.equal(verdict('2x + 4 = 12', '2x = 12 - 4', '2x = 8', 'x = 4'), 'sound');
+  assert.equal(verdict('2x+4=12', '2x=12-4', '2x=8', 'x=4'), 'sound');
+  // The proof for the spaced break is the honest reading, not the truncated one.
+  const c = run('2x + 4 = 12', '2x + 4 = 12 - 4', '2x = 4', 'x = 2');
+  assert.equal(c.bad, 1);
+  assert.equal(c.results[1].verdict, 'wrong');
+});
+
+test('the bundled sample still breaks at line 2 with the same proof and slip', () => {
+  const c = run('2x + 5 = 17', '2x = 17 + 5', '2x = 22', 'x = 11');
+  assert.equal(c.bad, 1);
+  assert.equal(c.results[1].verdict, 'wrong');
+  assert.equal(c.results[1].before.left.n, 17n);      // 2(6) + 5 = 17
+  assert.equal(c.results[1].before.right.n, 17n);
+  assert.equal(c.results[1].after.left.n, 12n);       // 2(6) = 12 against 22
+  assert.equal(c.results[1].after.right.n, 22n);
+  assert.equal(c.results[1].value.n, 6n);
+  assert.equal(slipOf('2x + 5 = 17', '2x = 17 + 5'), 'A number was moved across the equals sign without changing its sign.');
+});
+
+test('the bracketed shape keeps working, with its slip named', () => {
+  assert.equal(verdict('4(x+2)=20', '4x+2=20', '4x=18', 'x=4.5'), 'break 2');
+  assert.equal(verdict('3(x+2) - 5 = 16', '3x + 6 - 5 = 16', '3x + 1 = 16', '3x = 15', 'x = 5'), 'sound');
+  assert.equal(slipOf('4(x+2)=20', '4x+2=20'), '4 was multiplied by x but not by the other number in the bracket.');
 });
 
 test('a box is line-shaped in the photo pixels, not in fractions', async () => {
