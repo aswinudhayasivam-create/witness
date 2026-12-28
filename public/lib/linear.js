@@ -147,7 +147,19 @@ function parseFactor(tk, pos, vars) {
 // Returns {ok:true, a, b, variable} meaning a*x + b = 0,
 // or {ok:false, reason} when the line is outside what this check can prove.
 export function parseLine(text) {
-  try { return parseLineInner(text); }
+  try {
+    const p = parseLineInner(text);
+    // Whether a tight trailing fragment is a margin note or part of the sum is a guess, so the
+    // line keeps both readings and walk() refuses to decide a pair that depends on the guess.
+    if (p.ok) {
+      const asWritten = clean(text, false);
+      if (asWritten !== clean(text, true)) {
+        const alt = parseLineInner(asWritten, false);
+        if (alt.ok) p.asWritten = alt;
+      }
+    }
+    return p;
+  }
   catch (e) { if (e instanceof TooBig) return { ok: false, reason: 'its numbers are too large for this check to stay exact' }; throw e; }
 }
 // An arrow before the line, a tick after it, or a bracketed aside in the margin: none of
@@ -155,14 +167,14 @@ export function parseLine(text) {
 // "2. " needs its space, or 2.5x would lose its 2. "(2)" needs one too, or (2)x would lose its factor.
 const LEAD = /^\s*(?:(?:q|question)\s*\.?\s*\d{1,3}[a-h]?\s*(?:[).:]\s*|\s)|\d{1,3}\.\s+|\d{1,3}[a-h]?\)\s*|\(\d{1,3}[a-h]?\)\s+(?![+*\/=])|\(?(?:[a-h]|i{1,3}|iv|vi{0,3})\)\s*(?![+*\/=])|(?:=>|⇒|→|∴)\s*)+/i;
 export const withoutLead = text => String(text ?? '').replace(LEAD, '').trim();
-function clean(raw) {
+function clean(raw, notes = true) {
   let t = withoutLead(raw);
   t = t.replace(/^(?:=>|->|→|⇒|∴)\s*/, '');
   t = t.replace(/[\s.,;]*[✓✔√]+\s*$/, '');
   // A note written the way a student writes one: the operator sits against its number, "9 +3".
   // Arithmetic written out has a space on both sides ("3 + 5"), so the two are distinguishable.
   const noteCut = t.replace(COMPACT_TAIL, '').trim();
-  if (noteCut.split('=').length === 2 && noteCut.split('=')[1].trim()) t = noteCut;
+  if (notes && noteCut.split('=').length === 2 && noteCut.split('=')[1].trim()) t = noteCut;
   return t.replace(ASIDE, '$1').trim();
 }
 // The note must follow an operand, not the equals sign: "= -4" is arithmetic, "12 /4" is a note.
@@ -188,8 +200,8 @@ function readingDecides(prevText, curText, prev, cur, same) {
   if (same && (signedNote(prevText) || signedNote(curText))) return false;
   return ps.some(p => cs.some(c => { const r = sameSolution(p, c); return r.checkable && r.same !== same; }));
 }
-function parseLineInner(text) {
-  let raw = clean(text);
+function parseLineInner(text, notes = true) {
+  let raw = clean(text, notes);
   // "check: 3(5) + 5 = 20" is a labelled line, not a different kind of line.
   const labelled = raw.replace(/^[A-Za-z][A-Za-z .'-]{0,24}:\s*/, '');
   if (labelled !== raw && labelled.includes('=')) raw = labelled;
@@ -265,6 +277,7 @@ export function walk(lines) {
   const results = [];
   const problems = [];
   let prevIdx = -1, bad = -1, breakInfo = null;
+  const noteCount = parsed.filter(p => p && p.asWritten).length;
 
   for (let i = 0; i < parsed.length; i++) {
     if (kinds[i] === 'fragment' || kinds[i] === 'falsecheck') {
@@ -323,6 +336,24 @@ export function walk(lines) {
     // already set aside by the parser's own note rule. Nothing here re-reads a line to make the
     // pair agree, so a line cannot mean one thing against the line above and another below.
     const cmp = sameSolution(prev, cur);
+    // Where exactly one of the two lines carries a tight fragment, the verdict is a guess about
+    // that fragment. Do not decide: say so, and let the reader tap the line to correct it.
+    const guessOnly = (() => {
+      const one = prev.asWritten, two = cur.asWritten;
+      // Only when this is the one line in the working whose fragment is a guess. When several
+      // lines carry a tight fragment, the notes are the student's habit and the chain decides.
+      if (noteCount !== 1 || !!one === !!two || !cmp.checkable) return false;
+      const r = one ? sameSolution(one, cur) : sameSolution(prev, two);
+      return r.checkable && r.same !== cmp.same;
+    })();
+    if (guessOnly) {
+      const why = cur.asWritten
+        ? 'a number at the end of a line could be a margin note or part of the sum'
+        : 'the line above ends with a number that could be a margin note or part of the sum';
+      results.push({ ...base, verdict: 'unchecked', why });
+      problems.push({ index: i, uncheckable: true, reason: why });
+      prevIdx = i; continue;
+    }
     if (!cmp.checkable) {
       results.push({ ...base, verdict: 'unchecked', why: cmp.reason });
       problems.push({ index: i, uncheckable: true, reason: cmp.reason });
