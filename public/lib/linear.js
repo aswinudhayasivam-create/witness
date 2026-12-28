@@ -172,14 +172,6 @@ const ASIDE = /(=.*[^\s+\-*\/=(×÷·−–—])\s+(?:[-–—]{2,}\s*)?\([^()=a
 
 // A margin note without brackets: a trailing operator and number, separated from the sum, as in
 // "4x = 12 /4" or "4x - 3 = 9 +3". Returns the line with the fragment set aside.
-const NOTE_TAIL = /(?<=[0-9)])[ \t]+([+\-\u00d7*\u00f7\/])\s*(\d+(?:[.,]\d+)?)\s*$/;
-export function noteFree(text) {
-  const t = String(text ?? '');
-  const m = t.match(NOTE_TAIL);
-  if (!m) return null;
-  const cut = t.slice(0, m.index).trim();
-  return cut.includes('=') ? cut : null;
-}
 
 // The other honest ways to read a line whose label or side note could be part of the sum.
 function otherReadings(text, same) {
@@ -326,36 +318,11 @@ export function walk(lines) {
       problems.push({ index: i, uncheckable: true, reason: why });
       prevIdx = i; continue;
     }
-    // A trailing "+3" or "/4" may be a margin note or part of the sum, on either line. Read both
-    // ways and let the two lines agree: a student's line only makes sense one way.
-    const readings = (text, p) => {
-      const out = [p];
-      const cut = noteFree(text);
-      if (cut) { const alt = parseLine(cut); if (alt.ok) out.push(alt); }
-      return out;
-    };
-    const prevVars = readings(textOf(lines[prevIdx]), prev);
-    const curVars = readings(textOf(lines[i]), cur);
-    let best = null, checkable = 0, combos = 0, cmp = null;
-    for (const pv of prevVars) for (const cv of curVars) {
-      const r = sameSolution(pv, cv);
-      combos += 1;
-      if (!r.checkable) continue;
-      checkable += 1;
-      if (r.same && !best) best = { pv, cv, r };
-    }
-    if (best) { prev = best.pv; cur = best.cv; cmp = best.r; }
-    else {
-      cmp = sameSolution(prev, cur);
-      // No reading of the two lines agrees, and at least one reading could not be checked:
-      // that is a line we cannot judge, not a mistake.
-      if (checkable < combos) {
-        const why = 'a number at the end of a line could be a margin note or part of the sum';
-        results.push({ ...base, verdict: 'unchecked', why });
-        problems.push({ index: i, uncheckable: true, reason: why });
-        prevIdx = i; continue;
-      }
-    }
+    // One reading per line, chosen once in parseLine before any pair is compared: a line that
+    // parses as written is used as written, and a tight trailing fragment ("9 +3", "12 /4") was
+    // already set aside by the parser's own note rule. Nothing here re-reads a line to make the
+    // pair agree, so a line cannot mean one thing against the line above and another below.
+    const cmp = sameSolution(prev, cur);
     if (!cmp.checkable) {
       results.push({ ...base, verdict: 'unchecked', why: cmp.reason });
       problems.push({ index: i, uncheckable: true, reason: cmp.reason });
