@@ -268,8 +268,8 @@ export function substitute(p, value) {
 // first line that does not follow (the line that is wrong), or -1 when none does.
 // The whole page, line by line, in the order a reader would go down it.
 // Every line gets a verdict; the first break is reported separately.
-export function walk(lines) {
-  const parsed = lines.map(l => parseAny(l));
+export function walk(lines, resolved = null) {
+  const parsed = resolved ? resolved.map((p, i) => p ?? parseAny(lines[i])) : lines.map(l => parseAny(l));
   const kinds = lines.map(l => (l && typeof l === 'object' && l.readable === false && !String(l.text ?? '').trim()
     ? 'unreadable'
     : kindOf(textOf(l))));
@@ -278,6 +278,25 @@ export function walk(lines) {
   const problems = [];
   let prevIdx = -1, bad = -1, breakInfo = null;
   const noteCount = parsed.filter(p => p && p.asWritten).length;
+
+  // One reading per line, decided once for the whole page. A tight trailing fragment may be a
+  // margin note or part of the sum; when several lines carry one, the page itself says which
+  // reading it was, by which combination makes the working hold together. Exactly one: use it.
+  // None, or more than one: refuse, because the answer would be a guess.
+  if (!resolved && noteCount >= 2) {
+    const at = parsed.map((p, i) => (p && p.asWritten ? i : -1)).filter(i => i >= 0);
+    const why = 'a number at the end of a line could be a margin note or part of the sum';
+    if (at.length > 6) return refuseFrom(walk(lines, parsed), at[0], why);
+    let holds = 0, chosen = null;
+    for (let mask = 0; mask < (1 << at.length); mask++) {
+      const pick = parsed.slice();
+      at.forEach((idx, k) => { if (mask & (1 << k)) pick[idx] = parsed[idx].asWritten; });
+      const r = walk(lines, pick);
+      if (r.bad < 0) { holds += 1; chosen = pick; }
+    }
+    if (holds === 1) return walk(lines, chosen);
+    return refuseFrom(walk(lines, parsed), at[0], why);
+  }
 
   for (let i = 0; i < parsed.length; i++) {
     if (kinds[i] === 'fragment' || kinds[i] === 'falsecheck') {
@@ -342,7 +361,7 @@ export function walk(lines) {
       const one = prev.asWritten, two = cur.asWritten;
       // Only when this is the one line in the working whose fragment is a guess. When several
       // lines carry a tight fragment, the notes are the student's habit and the chain decides.
-      if (noteCount !== 1 || !!one === !!two || !cmp.checkable) return false;
+      if (resolved || noteCount !== 1 || !!one === !!two || !cmp.checkable) return false;
       const r = one ? sameSolution(one, cur) : sameSolution(prev, two);
       return r.checkable && r.same !== cmp.same;
     })();
@@ -402,6 +421,14 @@ export function walk(lines) {
   }
 
   return { results, bad, breakInfo, problems, parsed, notes };
+}
+
+// Refuse a page whose reading is a guess: from the first guessed line down, nothing is decided.
+function refuseFrom(r, from, why) {
+  const results = r.results.map(x => (x.line - 1 >= from && ['agrees', 'wrong', 'start'].includes(x.verdict)
+    ? { line: x.line, from: x.from, verdict: 'unchecked', why }
+    : x));
+  return { ...r, results, bad: -1, breakInfo: null, problems: [...(r.problems || []), { index: from, uncheckable: true, reason: why }] };
 }
 
 // A line is unreadable when the page says so, not only when the text looks odd.
