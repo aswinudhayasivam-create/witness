@@ -161,3 +161,61 @@ button:focus-visible{outline:3px solid var(--body);outline-offset:3px}
 /* More than one break: one small table per break, each with its own heading. */
 .fixone + .fixone{margin-top:28px}
 .fixline{font:500 17px/1.4 var(--serif);color:var(--muted);margin:0 0 2px}
+
+/* ── the stack: pages grouped, each row a way into that page ── */
+.stackhead{font:600 16px/1.4 var(--sans);color:var(--muted);margin:28px 0 2px;letter-spacing:.02em}
+.stack{margin-top:4px}
+.stack li{border-top:1px solid var(--rule)}
+.stackrow{display:block;width:100%;text-align:left;background:none;border:0;padding:14px 0;font:500 19px/1.45 var(--serif);color:var(--body);min-height:52px}
+.stackrow:hover{color:var(--accent)}
+.stackrow::after{content:' \2192';color:var(--muted)}
+
+/* ── the second reading pass: a reading offered, never applied on its own ── */
+.again{display:block;font-size:16px;line-height:1.6;color:var(--second)}
+.againtext{font:500 18px/1.4 var(--serif)}
+.use{margin-left:8px;background:none;border:1px solid var(--rule);border-radius:2px;padding:7px 11px;font:600 15px/1.2 var(--sans);color:var(--body);min-height:44px}
+.use:hover{border-color:var(--second)}
+
+/* ── the printed report: it exists for the printer, not for the screen ── */
+#report{display:none}
+@media print{
+  @page{size:A4;margin:14mm}
+  html,body{background:#fff}
+  body>header,body>main,body>script{display:none!important}
+  #report{display:block;color:#000;font:11pt/1.45 Georgia,'Times New Roman',serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .r{page-break-after:always;break-after:page}
+  .r:last-child{page-break-after:auto;break-after:auto}
+  .rhead{display:flex;justify-content:space-between;align-items:baseline;gap:10mm;border-bottom:1px solid #999;padding-bottom:3pt}
+  .rname{font:600 16pt/1 Georgia,serif}
+  .rmeta{font-size:9pt;color:#444;text-align:right}
+  .rtitle{font:600 15pt/1.3 Georgia,serif;margin:10pt 0 7pt}
+  .rphoto{margin:0 0 8pt}
+  .rphoto svg{display:block;width:100%;height:auto;border:1px solid #ccc}
+  .rput{margin:7pt 0 2pt;font-size:10.5pt}
+  .rput b{font-size:13pt;color:#74203A}
+  table.rtest,table.rfix,table.ropen{width:100%;border-collapse:collapse;margin:4pt 0 8pt;font-size:10pt}
+  .rtest th,.rfix th,.ropen th{text-align:left;width:20mm;font-weight:600;color:#333;vertical-align:top}
+  .rtest td,.rfix td,.ropen td{border-top:1px solid #ddd;padding:2pt 0;vertical-align:top}
+  .rsum{text-align:right;font-weight:600;white-space:nowrap}
+  .req{font-family:'Courier New',Courier,monospace}
+  .rwhy{color:#333;font-size:9.5pt}
+  .rsame,.rnote{font-size:10pt;margin:3pt 0}
+  .rslip{font-size:10pt;margin:3pt 0 8pt;font-weight:600}
+  .rread h2{font:600 11pt/1.3 Georgia,serif;margin:10pt 0 3pt}
+  .rread ol{list-style:none;padding:0;margin:0}
+  .rread li{border-top:1px solid #eee;padding:2pt 0}
+  .rread i{font-style:normal;color:#666;display:inline-block;width:7mm}
+  .rread span{font-family:'Courier New',Courier,monospace;font-size:10pt}
+  .rread small{display:block;color:#555;font-size:9pt}
+  .rfoot{border-top:1px solid #999;margin-top:9pt;padding-top:3pt;font-size:8.5pt;color:#555}
+}
+
+/* The stack is a list, not a page: the photo case and the reading column would both be empty. */
+body[data-state=stack] #case{display:none}
+body[data-state=stack] .low{display:none}
+body[data-state=stack] .show{grid-template-columns:minmax(0,1fr)}
+body[data-state=stack] .label{border-left:1px solid var(--rule);padding:34px 28px 38px}
+@media (min-width:900px){
+  body[data-state=stack] .label{padding:40px 44px 44px}
+  body[data-state=stack] .stackrow{font-size:20px}
+}

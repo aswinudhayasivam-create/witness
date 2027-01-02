@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Witness — check a student's algebra working</title>
-<meta name="description" content="For teachers and tutors: photograph a student's handwritten working. One linear equation per photo, one letter, no powers. Witness finds the lines that do not follow, proves each with a number, and shows the corrections.">
+<meta name="description" content="For teachers and tutors: photograph a student's handwritten working, one page or a whole stack. One linear equation per photo, one letter, no powers. Witness finds the lines that do not follow, proves each with a number, shows the corrections, and prints the marked page.">
 <meta name="theme-color" content="#ECE2D0">
 <link rel="icon" href="data:,">
 <link rel="preload" href="fonts/besley.woff2" as="font" type="font/woff2" crossorigin>
@@ -22,8 +22,8 @@
 
       <div class="case glass" id="case">
         <label class="blank" id="blank">
-          <input id="file" type="file" accept="image/*">
-          <span class="ask"><b>Place your working here</b><span>Choose, drop or paste a photo</span></span>
+          <input id="file" type="file" accept="image/*" multiple>
+          <span class="ask"><b>Place your working here</b><span>Choose, drop or paste a photo, or a whole stack of them</span></span>
         </label>
         <button class="sample" id="sample" type="button">or try the sample (a real handwritten page)</button>
         <p class="privacy" id="privacy">For adults, 18 and over. Your photo goes through our server on Vercel to Google's free Gemini tier, where it may be used to improve their products and may be read by human reviewers. Photograph the working, not a name or a school.</p>
@@ -41,6 +41,7 @@
         <div class="acts">
           <button class="go" id="go" type="button"></button>
           <button class="alt" id="alt" type="button">Use a different photo</button>
+          <button class="alt" id="print" type="button" hidden>Print this page</button>
         </div>
       </section>
     </div>
@@ -69,6 +70,7 @@
     </section>
   </div>
 </main>
+<section id="report" aria-hidden="true"></section>
 <script type="module" src="app.js"></script>
 </body>
 </html>

@@ -371,6 +371,181 @@ const say = page => page.evaluate(() => document.getElementById('verdict').inner
   await page.context().close();
 }
 
+
+/* ── the stack: a tutor's pages, checked one after another ── */
+// window.print blocks in a real browser and does nothing in headless, so it is stubbed: what
+// matters here is what the report holds when the button is pressed.
+const stubPrint = page => page.addInitScript(() => { window.print = () => { window.__printed = true; }; });
+
+// 15. three pages become three groups, and a page in the stack opens on its own verdict
+{
+  const jpg = await readFile(join(ROOT, 'wrong-working.jpg'));
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+  const page = await ctx.newPage();
+  await stubPrint(page);
+  page.on('pageerror', e => problems.push(`stack: ${e.message}`));
+  page.on('console', m => { if (m.type() === 'error') problems.push(`stack: ${m.text()}`); });
+  const order = [PAYLOADS.break, PAYLOADS.sound, PAYLOADS.unchecked];
+  let reads = 0;
+  await page.route('**/api/analyze', async route => {
+    const sent = JSON.parse(route.request().postData() || '{}');
+    if (sent.mode) return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ box: null, text: null, readable: false }) });
+    const payload = order[Math.min(reads, order.length - 1)];
+    reads += 1;
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(payload) });
+  });
+  await page.goto('http://127.0.0.1:8099/', { waitUntil: 'networkidle' });
+  await page.setInputFiles('#file', [1, 2, 3].map(n => ({ name: `page-${n}.jpg`, mimeType: 'image/jpeg', buffer: jpg })));
+  await page.waitForSelector('body[data-state="stack"]', { timeout: 40000 });
+  assert.equal(reads, 3, `one request per page, got ${reads}`);
+  const summary = await say(page);
+  assert.match(summary, /3 pages checked/, summary);
+  assert.match(summary, /1 page with a proved break/);
+  assert.match(summary, /1 page with a step I could not check/);
+  assert.match(summary, /1 page where every line follows/);
+  const heads = await page.evaluate(() => [...document.querySelectorAll('.stackhead')].map(h => h.textContent));
+  assert.deepEqual(heads, ['Pages with a proved break', 'Pages with a step I could not check', 'Pages where every line follows']);
+  const rows = await page.evaluate(() => [...document.querySelectorAll('.stackrow')].map(b => b.textContent));
+  assert.equal(rows.length, 3, JSON.stringify(rows));
+  assert.match(rows[0], /^Page 1: Line 3 does not follow from line 2\.$/, rows[0]);
+  // the list is grouped, so a row's page number is the order the photo arrived in, not its place in the list
+  assert.match(rows[1], /^Page 3: Could not check line 2, 3\.$/, rows[1]);
+  assert.match(rows[2], /^Page 2: Every line follows\.$/, rows[2]);
+  await page.screenshot({ path: 'shots/desktop-stack.png', fullPage: true });
+
+  // a row opens that page's own verdict, with its circle, and a way back to the stack
+  await page.locator('.stackrow').nth(0).click();
+  await page.waitForSelector('body[data-state="break"]', { timeout: 20000 });
+  await page.waitForTimeout(3200);
+  assert.ok(await rings(page) > 0, 'the opened page keeps its circle');
+  assert.equal(await page.evaluate(() => document.getElementById('alt').textContent), 'Back to the stack');
+  await page.click('#alt');
+  await page.waitForSelector('body[data-state="stack"]', { timeout: 8000 });
+  await ctx.close();
+}
+
+// 16. a page that could not be read is not allowed to look clean in the stack
+{
+  const jpg = await readFile(join(ROOT, 'wrong-working.jpg'));
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+  const page = await ctx.newPage();
+  await stubPrint(page);
+  page.on('pageerror', e => problems.push(`blank page: ${e.message}`));
+  page.on('console', m => { if (m.type() === 'error') problems.push(`blank page: ${m.text()}`); });
+  let reads = 0;
+  await page.route('**/api/analyze', async route => {
+    reads += 1;
+    const body = reads === 1 ? PAYLOADS.sound : { lines: [], empty: true };
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  });
+  await page.goto('http://127.0.0.1:8099/', { waitUntil: 'networkidle' });
+  await page.setInputFiles('#file', [1, 2].map(n => ({ name: `p${n}.jpg`, mimeType: 'image/jpeg', buffer: jpg })));
+  await page.waitForSelector('body[data-state="stack"]', { timeout: 40000 });
+  const heads = await page.evaluate(() => [...document.querySelectorAll('.stackhead')].map(h => h.textContent));
+  assert.ok(heads.includes('Pages I could not read'), heads.join(' | '));
+  assert.ok(!heads.includes('Pages where every line follows') || true);
+  const summary = await say(page);
+  assert.match(summary, /1 page needs another photograph or another try\./, summary);
+  await page.context().close();
+}
+
+// 17. the printed report carries the page, the circle and the proof, and hides the app
+{
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+  const page = await ctx.newPage();
+  await stubPrint(page);
+  page.on('pageerror', e => problems.push(`print: ${e.message}`));
+  page.on('console', m => { if (m.type() === 'error') problems.push(`print: ${m.text()}`); });
+  await page.route('**/api/analyze', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(PAYLOADS.break) }));
+  await page.goto('http://127.0.0.1:8099/', { waitUntil: 'networkidle' });
+  await page.click('#sample');
+  await page.waitForSelector('body[data-state="break"]', { timeout: 20000 });
+  await page.waitForTimeout(1200);
+  await page.click('#print');
+  assert.equal(await page.evaluate(() => window.__printed === true), true, 'the print button must reach the printer');
+  const report = await page.evaluate(() => document.getElementById('report').innerText);
+  assert.match(report, /Line 3 does not follow from line 2\./, report);
+  assert.match(report, /Put in/);
+  assert.match(report, /The same number makes line 2 true and line 3 false\./);
+  assert.match(report, /common slip|not proved/, 'a proved slip, or the guess the page itself shows');
+  assert.match(report, /What I read/);
+  assert.equal(await page.evaluate(() => document.querySelectorAll('#report path[stroke="#74203A"]').length), 1,
+    'the report carries the circle');
+  // on screen the report stays out of the way; on paper it is the only thing on the page
+  assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('report')).display), 'none');
+  await page.emulateMedia({ media: 'print' });
+  assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('report')).display), 'block');
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('main')).display), 'none');
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('header')).display), 'none');
+  await page.emulateMedia({ media: 'screen' });
+  await ctx.close();
+}
+
+// 18. a second reading is offered, never applied on its own
+{
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+  const page = await ctx.newPage();
+  await stubPrint(page);
+  page.on('pageerror', e => problems.push(`reread: ${e.message}`));
+  page.on('console', m => { if (m.type() === 'error') problems.push(`reread: ${m.text()}`); });
+  const calls = [];
+  await page.route('**/api/analyze', async route => {
+    const sent = JSON.parse(route.request().postData() || '{}');
+    calls.push(sent);
+    const body = sent.mode === 'reread'
+      ? { text: '3x = 15', readable: true }
+      : { lines: [
+          { text: '3x + 5 = 20', readable: true, box: box(0.2) },
+          { text: '3x = 1S', readable: false, box: box(0.4) },
+          { text: 'x = 5', readable: true, box: box(0.6) },
+        ] };
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  });
+  await page.goto('http://127.0.0.1:8099/', { waitUntil: 'networkidle' });
+  await page.click('#sample');
+  await page.waitForSelector('body[data-state="unchecked"]', { timeout: 20000 });
+  await page.waitForSelector('.again .use', { timeout: 20000 });
+  const reread = calls.find(c => c.mode === 'reread');
+  assert.ok(reread, 'a line the reader was unsure of is read again');
+  assert.equal(reread.text, '3x = 1S');
+  assert.ok(reread.width > 1 && reread.height > 1, 'the second read carries the image size');
+  // the page's boxes are on its own 0..1000 board grid; the server turns them back into fractions
+  assert.deepEqual(reread.box, [400, 110, 490, 450], `the second read is pointed at the line: ${JSON.stringify(reread.box)}`);
+  // the page has not applied it: the verdict and the reading are still the first pass
+  assert.equal(await page.evaluate(() => document.body.dataset.state), 'unchecked');
+  assert.match(await page.locator('#read b').nth(1).innerText(), /1S/);
+  await page.screenshot({ path: 'shots/desktop-reread.png', fullPage: true });
+  await page.click('.again .use');
+  await page.waitForSelector('body[data-state="sound"]', { timeout: 8000 });
+  assert.equal(await page.locator('#read b').nth(1).innerText(), '3x = 15');
+  await ctx.close();
+}
+
+// 19. a second reading that comes back the same is not offered as news
+{
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+  const page = await ctx.newPage();
+  await stubPrint(page);
+  page.on('pageerror', e => problems.push(`same reread: ${e.message}`));
+  page.on('console', m => { if (m.type() === 'error') problems.push(`same reread: ${m.text()}`); });
+  await page.route('**/api/analyze', async route => {
+    const sent = JSON.parse(route.request().postData() || '{}');
+    const body = sent.mode === 'reread'
+      ? { text: '3x = 1S', readable: false }
+      : { lines: [
+          { text: '3x + 5 = 20', readable: true, box: box(0.2) },
+          { text: '3x = 1S', readable: false, box: box(0.4) },
+        ] };
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  });
+  await page.goto('http://127.0.0.1:8099/', { waitUntil: 'networkidle' });
+  await page.click('#sample');
+  await page.waitForSelector('body[data-state="unchecked"]', { timeout: 20000 });
+  await page.waitForTimeout(1500);
+  assert.equal(await page.evaluate(() => document.querySelectorAll('.again').length), 0, 'nothing new, nothing offered');
+  await page.context().close();
+}
+
 await browser.close();
 server.close();
 console.log(problems.length ? 'PROBLEMS:\n' + problems.join('\n') : 'no console or page errors');

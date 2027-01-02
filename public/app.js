@@ -1,13 +1,24 @@
 // Interface only. checker.js decides the verdict; this file shows it.
 import { checkWorking, show, isStep, advice, label, leftOut, slip } from './checker.js';
 import { setBoard, play } from './player.js';
+import { boardHeight, ringPath } from './lib/board.js';
+import { GROUPS, ASIDE, HEADING, groupOf, groupPages, summaryLine } from './lib/batch.js';
+import { reportHTML, reportModel } from './lib/report.js';
 
 const $ = id => document.getElementById(id);
-let photo = null;      // {href, w, h}
+let photo = null;      // {href, w, h} of the page on screen
 let currentLines = null;   // the reading on screen, so an edit can be checked again
 let editTimer = null;
 let checkNo = 0;       // goes up with every check, so a late circle cannot land on a newer verdict
 let turn = 0;          // goes up with every new photo or check, so late replies are dropped
+let pages = [];        // the stack, in the order the photos arrived
+let current = -1;      // which page is on screen, or -1 for the stack summary
+let altAction = null;  // what the second button does on this screen
+
+const TODAY = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+const SITE = 'witness-aswinudhayasivam-create.vercel.app';
+const VERDICT_STATES = ['break', 'unchecked', 'sound'];
+const MAX_PAGES = 30;  // a class set, and short of what one visitor's minute allows
 
 /* ───────── small helpers ───────── */
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
@@ -15,17 +26,22 @@ const para = t => el('p', '', t);
 // Keep short equations on one line inside a sentence.
 const solid = t => t.replace(/ /g, '\u00a0');
 
-function screen(state, { title, body = [], go, alt = false, plate = '' }) {
+function screen(state, { title, body = [], go, alt = false, altLabel = 'Use a different photo', onAlt = null, plate = '' }) {
   document.body.dataset.state = state;
   $('title').textContent = title;
   $('verdict').replaceChildren(...body);
   $('go').textContent = go;
   $('go').disabled = state === 'reading';
   $('alt').hidden = !alt;
+  $('alt').textContent = altLabel;
+  altAction = onAlt ?? choose;
   $('plate').textContent = plate;
   $('plate').hidden = !plate;
   $('sample').hidden = state !== 'idle';
   $('privacy').hidden = state !== 'idle';
+  // A report exists only once something has been checked.
+  $('print').hidden = !(VERDICT_STATES.includes(state) || state === 'stack');
+  $('print').textContent = state === 'stack' ? 'Print the whole stack' : 'Print this page';
 }
 const rowLabel = (step, n) => (step ? `Line ${n} as read from your photo. You can correct it.` : 'A line of context. You can correct it.');
 function showReading(lines = []) {
@@ -59,12 +75,27 @@ function showReading(lines = []) {
       b.addEventListener('input', () => {
         l.text = b.textContent.trim();
         l.readable = true;             // the student has read it, so it can be checked now
+        delete l.reread;               // a reading typed by hand is better than a second guess
         if (currentLines) currentLines.hypothesis = '';   // the guess was about the old reading
         queueCheck();
       });
       s.append(b);
-      if (!l.readable) s.append(el('small', '', 'My best guess. This line is hard to read.'));
-      else if (label(l.text)) s.append(el('small', '', label(l.text)));
+      // The second reading pass: a line the reader was unsure of, read once more on its own.
+      // Nothing is applied without a person saying so.
+      if (l.reread) {
+        const again = el('small', 'again');
+        again.append(document.createTextNode('Read again: '), el('span', 'againtext', l.reread), document.createTextNode(' '));
+        const use = el('button', 'use', 'Use this reading');
+        use.type = 'button';
+        use.onclick = () => {
+          l.text = l.reread; l.readable = true; delete l.reread;
+          showReading(currentLines);
+          apply(currentLines);
+        };
+        again.append(use);
+        s.append(again);
+      } else if (!l.readable) s.append(el('small', 'hint', 'My best guess. This line is hard to read.'));
+      else if (label(l.text)) s.append(el('small', 'hint', label(l.text)));
     }
     return li;
   }));
@@ -80,12 +111,24 @@ function renumber() {
     if (step) n += 1;
     li.firstChild.textContent = step ? n : '';
     li.querySelector('b')?.setAttribute('aria-label', rowLabel(step, n));
-    const span = li.lastChild, note = span.querySelector('small');
-    const want = !l.readable ? 'My best guess. This line is hard to read.' : label(l.text);
+    // Only the plain note is rewritten here: the second-reading chip has its own button and
+    // must survive a renumbering.
+    const span = li.lastChild, note = span.querySelector('small.hint');
+    // A second reading replaces every other note on that line: two notes on one line is noise.
+    const chip = span.querySelector('small.again');
+    const want = chip ? '' : (!l.readable ? 'My best guess. This line is hard to read.' : label(l.text));
     if (!want && note) note.remove();
-    else if (want && !note) span.append(el('small', '', want));
+    else if (want && !note) span.append(el('small', 'hint', want));
     else if (want && note.textContent !== want) note.textContent = want;
   }
+}
+// A second reading can land while a person is typing; never take the caret out from under them.
+function refreshReading() {
+  if (!currentLines) return;
+  const active = document.activeElement;
+  if (active?.isContentEditable && active.closest?.('#read')) return;
+  showReading(currentLines);
+  renumber();
 }
 function clearResult() { currentLines = null; $('fix').hidden = true; $('how').hidden = false; showReading(); }
 // One character fixed by hand is cheaper than a wrong circle, so an edit re-runs the check.
@@ -102,6 +145,7 @@ function apply(lines) {
     console.error(err);
     $('how').hidden = true; $('fix').hidden = true;
     screen('unchecked', { title: 'I couldn’t check this.', body: [para('So I haven’t circled anything. That doesn’t mean there’s a mistake.')], ...NEXT });
+    remember(lines, null);
     return renumber();
   }
   $('how').hidden = true;
@@ -111,16 +155,24 @@ function apply(lines) {
   else if (checked.results.some(r => r.verdict === 'unchecked')) unchecked(lines, checked);
   else sound(checked, lines);
   renumber();                      // the numbers follow the text, not the photo
+  remember(lines, checked);
+}
+// The stack stays in step with whatever is on screen, including after an edit.
+function remember(lines, checked) {
+  if (!pages.length) pages = [{ photo, lines, checked }];
+  if (current < 0 || !pages[current]) current = 0;
+  pages[current] = { ...pages[current], photo, lines, checked, headline: $('title').textContent };
 }
 
 /* ───────── screens ───────── */
 function idle(note) {
   photo = null;
+  pages = []; current = -1;
   clearResult();
   screen('idle', {
     title: note ?? 'Find where a student’s working turned.',
     body: [para(note ? 'Try a JPEG or PNG photo.' : 'For teachers and tutors: photograph a student’s handwritten working. Witness finds the lines that don’t follow, proves each with a number, and shows the steps that should be there.')],
-    go: 'Add a photo',
+    go: 'Add photos',
   });
 }
 function ready() {
@@ -132,10 +184,11 @@ function trouble(title, text) {
   screen('trouble', { title, body: [para(text)], go: 'Try again', alt: true });
 }
 
-/* ───────── getting the photo ───────── */
+/* ───────── getting the photos ───────── */
 async function usePhoto(file, run = false) {
   if (!file) return;
   const mine = ++turn;
+  pages = []; current = -1;
   try {
     const small = await shrink(file);
     if (mine !== turn) return;
@@ -164,8 +217,13 @@ async function shrink(file) {
   } finally { URL.revokeObjectURL(url); }
 }
 const choose = () => $('file').click();
-$('file').onchange = e => { usePhoto(e.target.files[0]); e.target.value = ''; };
-$('alt').onclick = choose;
+$('file').onchange = e => {
+  const files = [...e.target.files].slice(0, MAX_PAGES);
+  e.target.value = '';
+  if (files.length > 1) runBatch(files);
+  else usePhoto(files[0]);
+};
+$('alt').onclick = () => (altAction ?? choose)();
 $('sample').onclick = async () => {
   try {
     const r = await fetch('wrong-working.jpg');
@@ -174,16 +232,27 @@ $('sample').onclick = async () => {
     usePhoto(new File([blob], 'wrong-working.jpg', { type: 'image/jpeg' }), true);
   } catch { idle('The sample could not be loaded.'); }
 };
-$('go').onclick = () => (['ready', 'trouble'].includes(document.body.dataset.state) ? check() : choose());
+$('go').onclick = () => {
+  const state = document.body.dataset.state;
+  if (['ready', 'trouble'].includes(state)) return check();
+  if (state === 'stack') return choose();
+  return choose();
+};
 document.addEventListener('paste', e => {
   const item = [...(e.clipboardData?.items ?? [])].find(i => i.type.startsWith('image/'));
   if (item) { e.preventDefault(); usePhoto(item.getAsFile()); }
 });
 document.addEventListener('dragover', e => { e.preventDefault(); $('case').classList.add('over'); });
 document.addEventListener('dragleave', e => { if (!e.relatedTarget) $('case').classList.remove('over'); });
-document.addEventListener('drop', e => { e.preventDefault(); $('case').classList.remove('over'); usePhoto(e.dataTransfer.files[0]); });
+document.addEventListener('drop', e => {
+  e.preventDefault();
+  $('case').classList.remove('over');
+  const files = [...(e.dataTransfer.files ?? [])].slice(0, MAX_PAGES);
+  if (files.length > 1) runBatch(files);
+  else usePhoto(files[0]);
+});
 
-/* ───────── checking ───────── */
+/* ───────── checking one photo ───────── */
 async function check() {
   const mine = ++turn;
   clearResult();
@@ -191,22 +260,125 @@ async function check() {
   screen('reading', { title: 'Reading your handwriting…', body: [para('Every line is being copied out exactly as you wrote it.')], go: 'Checking' });
   try {
     let lines;
-    try { lines = await readPhoto(photo.href); }
+    try { lines = await readPhoto(photo); }
     catch (e) {
       if (mine === turn) trouble('That didn’t go through.', e?.shown ?? 'I couldn’t reach the server. Check your connection and try again.');
       return;
     }
     if (mine !== turn) return;
     if (!lines.length) { trouble('I couldn’t find any working.', 'Try a closer, brighter photo with the writing filling the frame. I read handwriting only, so printed working is ignored.'); return; }
+    current = 0;
+    pages = [{ photo, lines, checked: null }];
     currentLines = lines;
     showReading(lines);
     apply(lines);                               // the verdict comes from the code alone
+    rereadPass(pages[0], mine);                 // the wider second pass, if a line was unsure
   } catch (err) {
     console.error(err);
     // Whatever went wrong, the page must never be left waiting on a reply that will not come.
     if (mine === turn) trouble('Something went wrong on the way.', 'Nothing was changed. Try the photo again, or use a smaller one.');
   }
 }
+
+/* ───────── the stack: many pages, one after another ───────── */
+async function runBatch(files) {
+  const mine = ++turn;
+  pages = []; current = -1;
+  clearResult();
+  for (let i = 0; i < files.length; i++) {
+    progress(i, files.length);
+    const page = await checkOne(files[i], mine);
+    if (mine !== turn) return;
+    pages.push(page);
+  }
+  if (mine !== turn) return;
+  showStack();
+}
+function progress(done, total) {
+  const body = [para(done
+    ? `${done} of ${total} read. Each page is read and checked in turn, one model request per page.`
+    : 'Each page is read and checked in turn, one model request per page. A class set takes a few minutes; leave this page open.')];
+  screen('reading', { title: `Reading page ${Math.min(done + 1, total)} of ${total}…`, body, go: 'Checking' });
+}
+async function checkOne(file, mine) {
+  let small;
+  try { small = await shrink(file); } catch { return { error: 'I could not open that file.' }; }
+  let lines;
+  try { lines = await readPhoto(small); }
+  catch (e) { return { photo: small, error: e?.shown ?? 'The reading did not go through.' }; }
+  if (!lines.length) return { photo: small, lines: [] };
+  let checked = null;
+  try { checked = checkWorking(lines); } catch { checked = null; }
+  const page = { photo: small, lines, checked };
+  if (mine === turn) await rereadPass(page, mine);
+  return page;
+}
+function showStack() {
+  current = -1;
+  const rows = groupPages(pages);
+  const body = [para(summaryLine(pages))];
+  // Pages that need another photograph come first: they are the ones a tutor has to act on.
+  for (const g of [...ASIDE, ...GROUPS]) {
+    const items = rows.filter(r => r.group === g);
+    if (!items.length) continue;
+    body.push(el('h2', 'stackhead', HEADING[g]));
+    const ol = el('ol', 'stack');
+    for (const r of items) {
+      const li = el('li');
+      const b = el('button', 'stackrow', `Page ${r.no}: ${r.note}`);
+      b.type = 'button';
+      b.onclick = () => openPage(r.no - 1);
+      li.append(b);
+      ol.append(li);
+    }
+    body.push(ol);
+  }
+  screen('stack', { title: pages.length === 1 ? 'One page checked.' : `The stack: ${pages.length} pages.`, body, go: 'Add more pages' });
+}
+function openPage(i) {
+  const page = pages[i];
+  if (!page) return;
+  current = i;
+  turn += 1;                       // a late reply from another page must not land on this one
+  photo = page.photo;
+  currentLines = page.lines;
+  showReading(page.lines);
+  apply(page.lines);
+  $('alt').hidden = false;
+  $('alt').textContent = 'Back to the stack';
+  altAction = showStack;
+  $('print').hidden = false;
+}
+
+/* ───────── the wider second reading pass ───────── */
+// Any line the first pass flagged as unreadable is asked for once more on its own, with the
+// image size supplied, and the answer is offered as a correction for the user to confirm.
+// Nothing is applied on its own, and a failed second read costs nothing.
+async function rereadPass(page, mine) {
+  const hard = (page.lines ?? []).filter(l => l && l.readable === false).slice(0, 3);
+  for (const line of hard) {
+    const text = String(line.read || line.text || '').trim();
+    if (!text) continue;
+    let data = null;
+    try {
+      ({ data } = await post({
+        mode: 'reread',
+        image: page.photo.href.slice(page.photo.href.indexOf(',') + 1),
+        mimeType: 'image/jpeg',
+        width: page.photo.w,
+        height: page.photo.h,
+        text,
+        box: Array.isArray(line.box) ? line.box : null,
+      }, 12_000));
+    } catch { data = null; }
+    if (mine !== turn) return;
+    const t = typeof data?.text === 'string' ? data.text.trim() : '';
+    if (!t || t === (line.text ?? '').trim()) continue;
+    line.reread = t;
+    if (page.lines === currentLines) refreshReading();   // only if that page is the one on screen
+  }
+}
+
 // The server stops at 30 s. A phone that loses signal may never hear back, so stop waiting too.
 async function post(body, ms) {
   const stop = new AbortController(), timer = setTimeout(() => stop.abort(), ms);
@@ -219,12 +391,12 @@ async function post(body, ms) {
     throw e;
   } finally { clearTimeout(timer); }
 }
-async function readPhoto(href) {
+async function readPhoto(page) {
   const { r, data } = await post({
-    image: href.slice(href.indexOf(',') + 1),
+    image: page.href.slice(page.href.indexOf(',') + 1),
     mimeType: 'image/jpeg',
-    width: photo.w,
-    height: photo.h,
+    width: page.w,
+    height: page.h,
   }, 35_000);
   if (!r.ok || !Array.isArray(data.lines)) throw { shown: data.error ?? 'The server had a problem. Try again.' };
   // The engine gives boxes as fractions of the image; this board is measured in 0..1000.
@@ -370,7 +542,7 @@ function whiteboard(lines, breaks, results) {
 }
 
 /* ───────── the photo and its circle ───────── */
-const tall = () => 1000 * photo.h / photo.w;
+const tall = () => boardHeight(photo.w, photo.h);
 /* ───────── unchecked, and nothing wrong ───────── */
 function unchecked(lines, { results }) {
   const open = results.filter(r => r.verdict === 'unchecked');
@@ -396,17 +568,33 @@ function sound({ results }, lines) {
 
 function drawPhoto() { setBoard(1000, tall(), { href: photo.href, x: 0, y: 0, w: 1000, h: tall() }); }
 // An open, slightly uneven loop, the way a person rings a line with a pencil.
-function ring(box) {
-  const H = tall(), [y0, x0, y1, x1] = box.map((v, i) => v / 1000 * (i % 2 ? 1000 : H));
-  const rx = (x1 - x0) / 2 * 1.12 + 20, ry = (y1 - y0) / 2 * 1.12 + 12;
-  const keep = (c, r, max) => Math.min(Math.max(c, Math.min(r + 8, max / 2)), Math.max(max - r - 8, max / 2));
-  const cx = keep((x0 + x1) / 2, rx, 1000), cy = keep((y0 + y1) / 2, ry, H);
-  const pts = [];
-  for (let i = 0; i <= 40; i++) {
-    const t = i / 40, a = -2.35 + t * 6.75, w = 1.05 - 0.09 * t + 0.02 * Math.sin(a * 2 + 1);
-    pts.push(`${(cx + Math.cos(a) * rx * w).toFixed(1)} ${(cy + Math.sin(a) * ry * w).toFixed(1)}`);
-  }
-  return `M ${pts.join(' L ')}`;
+const ring = box => ringPath(box, tall());
+
+/* ───────── the printed report ───────── */
+function modelFor(page, i) {
+  const status = groupOf(page);
+  return reportModel({
+    no: i + 1,
+    total: pages.length,
+    status,
+    headline: page.headline ?? 'This page has not been checked.',
+    photo: page.photo,
+    lines: page.lines ?? [],
+    checked: page.checked,
+    notes: status === 'unreadable' ? ['I could not read this page, so nothing on it has been checked.']
+      : status === 'failed' ? [page.error ?? 'The check did not go through.']
+      : [],
+    date: TODAY,
+    url: SITE,
+  });
 }
+$('print').onclick = () => {
+  const which = current >= 0 && document.body.dataset.state !== 'stack'
+    ? [{ page: pages[current], i: current }]
+    : pages.map((page, i) => ({ page, i }));
+  const html = which.filter(w => w.page).map(w => reportHTML(modelFor(w.page, w.i))).join('');
+  $('report').innerHTML = html || '<p class="rnote">Nothing has been checked yet.</p>';
+  window.print();
+};
 
 idle();
