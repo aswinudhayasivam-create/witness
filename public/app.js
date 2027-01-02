@@ -308,8 +308,8 @@ function progress(done, total, already = 0) {
   const left = Math.max(0, total - done);
   const minutes = Math.max(1, Math.round(left * PACE_MS * 1.3 / 60_000));
   const body = [para(done
-    ? `${done} of ${total} read. About ${minutes} minute${minutes === 1 ? '' : 's'} left. One request per page, plus up to two more on a page where a line has to be read again.`
-    : 'One request per page, plus up to two more on a page where a line has to be read again. They are spaced out to stay inside the server\'s minute allowance, so leave this page open; a full stack of twenty takes about two minutes.')];
+    ? `${done} of ${total} read. At least ${minutes} minute${minutes === 1 ? '' : 's'} left. One request per page, plus up to two second reads and up to three placement calls, each of which can try the model twice.`
+    : 'One request per page, plus up to two more on a page where a line has to be read again. They are spaced out to stay inside the server\'s minute allowance, so leave this page open; a full stack of twenty takes two minutes or more, depending on how many lines need a second look.')];
   screen('reading', { title: `Reading page ${Math.min(already + done + 1, already + total)} of ${already + total}…`, body, go: 'Checking' });
 }
 async function checkOne(file, mine) {
@@ -362,10 +362,16 @@ function showStack() {
     const ol = el('ol', 'stack');
     for (const r of items) {
       const li = el('li');
-      const b = el('button', 'stackrow', `Page ${r.no}: ${r.note}`);
-      b.type = 'button';
-      b.onclick = () => openPage(r.no - 1);
-      li.append(b);
+      // A page whose file could not be opened has no photograph to show, so its row is a note
+      // rather than a way in.
+      if (!r.page?.photo) {
+        li.append(el('p', 'stacknote', `Page ${r.no}: ${r.note}`));
+      } else {
+        const b = el('button', 'stackrow', `Page ${r.no}: ${r.note}`);
+        b.type = 'button';
+        b.onclick = () => openPage(r.no - 1);
+        li.append(b);
+      }
       ol.append(li);
     }
     body.push(ol);
@@ -405,7 +411,11 @@ async function rereadPass(page, mine) {
         width: page.photo.w,
         height: page.photo.h,
         text,
-        box: Array.isArray(line.box) ? line.box : null,
+        // Named fractions, not the page's own 0..1000 array: a bare array is read x-first by the
+        // server and a normal line then looks taller than it is wide, so it would be refused.
+        box: Array.isArray(line.box)
+          ? { x1: line.box[1] / 1000, y1: line.box[0] / 1000, x2: line.box[3] / 1000, y2: line.box[2] / 1000 }
+          : null,
       }, 12_000));
     } catch { data = null; }
     if (mine !== turn) return;

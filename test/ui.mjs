@@ -516,8 +516,11 @@ if (inPart('stack')) {
   assert.ok(reread, 'a line the reader was unsure of is read again');
   assert.equal(reread.text, '3x = 1S');
   assert.ok(reread.width > 1 && reread.height > 1, 'the second read carries the image size');
-  // the page's boxes are on its own 0..1000 board grid; the server turns them back into fractions
-  assert.deepEqual(reread.box, [400, 110, 490, 450], `the second read is pointed at the line: ${JSON.stringify(reread.box)}`);
+  // the second read is pointed at the line with named fractions, never the board's own array:
+  // a bare 0..1000 array reads as x-first and a normal line then looks taller than it is wide
+  // the fixture box is x1 0.11, y1 0.4, x2 0.45, y2 0.49, so those are the fractions that must arrive
+  assert.deepEqual(reread.box, { x1: 0.11, y1: 0.4, x2: 0.45, y2: 0.49 },
+    `the second read must carry a named box: ${JSON.stringify(reread.box)}`);
   // the page has not applied it: the verdict and the reading are still the first pass
   assert.equal(await page.evaluate(() => document.body.dataset.state), 'unchecked');
   assert.match(await page.locator('#read b').nth(1).innerText(), /1S/);
