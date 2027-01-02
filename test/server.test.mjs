@@ -173,3 +173,58 @@ test('a line the reader could not make out is kept, not dropped', async () => {
   assert.equal(r.body.lines.length, 2, JSON.stringify(r.body.lines));
   assert.equal(r.body.lines[1].readable, false);
 });
+
+/* ── the wider second reading pass ── */
+const rereadReply = (text, readable = true) => ({ ok: true, status: 200,
+  json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify({ text, readable }) }] } }] }) });
+
+test('the second reading pass answers with one line and nothing else', async () => {
+  let sent;
+  globalThis.fetch = async (_url, init) => { sent = JSON.parse(init.body); return rereadReply('2x = 17 + 5'); };
+  const r = await call({ mode: 'reread', image: 'AAAA', mimeType: 'image/jpeg', width: 1100, height: 760, text: '2x = 1? + 5', box: [0.1, 0.2, 0.9, 0.3] });
+  assert.equal(r.code, 200);
+  assert.deepEqual(Object.keys(r.body).sort(), ['readable', 'text'], 'a second read never carries a verdict');
+  assert.equal(r.body.text, '2x = 17 + 5');
+  assert.equal(r.body.readable, true);
+  const prompt = sent.contents[0].parts[1].text;
+  assert.match(prompt, /1100 pixels wide and 760 pixels tall/, 'the image size is supplied');
+  assert.match(prompt, /x1=0\.100/, 'and the box, when there is one');
+  assert.match(prompt, /2x = 1\? \+ 5/, 'and the reading it is being asked about');
+  assert.equal(sent.generationConfig.temperature, 0);
+});
+
+test('a second read without a box still sends the image and the line', async () => {
+  let sent;
+  globalThis.fetch = async (_url, init) => { sent = JSON.parse(init.body); return rereadReply('x = 6'); };
+  const r = await call({ mode: 'reread', image: 'AAAA', mimeType: 'image/jpeg', text: 'x = 6' });
+  assert.equal(r.body.text, 'x = 6');
+  assert.doesNotMatch(sent.contents[0].parts[1].text, /x1=/);
+  assert.equal(sent.contents[0].parts[0].inlineData.data, 'AAAA');
+});
+
+test('a refused or failed second read is an empty answer, not an error', async () => {
+  globalThis.fetch = async () => ({ ok: false, status: 503, json: async () => ({}) });
+  let r = await call({ mode: 'reread', image: 'AAAA', text: 'x = 6' });
+  assert.equal(r.code, 200);
+  assert.deepEqual(r.body, { text: null, readable: false });
+  globalThis.fetch = async () => { throw new Error('down'); };
+  r = await call({ mode: 'reread', image: 'AAAA', text: 'x = 6' });
+  assert.deepEqual(r.body, { text: null, readable: false });
+  globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: 'not json' }] } }] }) });
+  r = await call({ mode: 'reread', image: 'AAAA', text: 'x = 6' });
+  assert.deepEqual(r.body, { text: null, readable: false });
+});
+
+test('a second read with no line to read is refused before the model is called', async () => {
+  let calls = 0;
+  globalThis.fetch = async () => { calls += 1; return rereadReply('x = 6'); };
+  assert.equal((await call({ mode: 'reread', image: 'AAAA' })).code, 400);
+  assert.equal((await call({ mode: 'reread', image: 'AAAA', text: '   ' })).code, 400);
+  assert.equal(calls, 0, 'nothing is sent to the model');
+});
+
+test('a second read that still cannot be read says so rather than inventing a line', async () => {
+  globalThis.fetch = async () => rereadReply('', false);
+  const r = await call({ mode: 'reread', image: 'AAAA', text: 'x = ?' });
+  assert.deepEqual(r.body, { text: null, readable: false });
+});

@@ -136,6 +136,51 @@ async function placeLine({ image, mimeType, width, height, text }, key) {
   return null;
 }
 
+// The wider second reading pass: one line the first read was unsure of, asked for again on its
+// own, with the image size supplied. One attempt and a short timeout, because the page already
+// shows the line as a best guess: a slow second read is worse than the honest guess it replaces.
+const REREAD_TIMEOUT = 8_000;
+
+const REREAD_PROMPT = (text, box, width, height) => `This image contains handwritten school mathematics${width > 1 && height > 1 ? `, ${width} pixels wide and ${height} pixels tall` : ''}. One line of the working was read as: ${text}${box
+  ? `, and that line sits inside the box x1=${box[0].toFixed(3)}, y1=${box[1].toFixed(3)}, x2=${box[2].toFixed(3)}, y2=${box[3].toFixed(3)} as fractions of the image width and height`
+  : ''}. The reader was not sure of it.
+
+Read that one line again, character by character, and answer with the line as it is written.
+
+Rules:
+- Transcribe only what is written. Do not solve, simplify, correct, complete or tidy anything. If the line is wrong, copy the wrong line exactly.
+- Keep digits, signs, letters, brackets and spaces exactly as written. Never add a multiplication sign or a space inside a number.
+- Use the box above to find the line when it is given, and answer with that line only, never with the rest of the page.
+- If a character still cannot be read with confidence, set readable to false and put your best reading in text.
+
+Return JSON only.`;
+
+const REREAD_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    text: { type: 'STRING', description: 'The one line, transcribed exactly as written.' },
+    readable: { type: 'BOOLEAN', description: 'false only when some character still could not be read with confidence.' },
+  },
+  required: ['text', 'readable'],
+  propertyOrdering: ['text', 'readable'],
+};
+
+// One line, read once more. Never a verdict: it answers with text and nothing else.
+async function rereadLine({ image, mimeType, text, box, width, height }, key) {
+  const request = {
+    contents: [{ role: 'user', parts: [{ inlineData: { mimeType, data: image } }, { text: REREAD_PROMPT(text, box, width, height) }] }],
+    generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: REREAD_SCHEMA },
+  };
+  const call = await askGemini(request, key, REREAD_TIMEOUT);
+  if (call.error || !call.upstream?.ok) return null;
+  const said = call.payload?.candidates?.[0]?.content?.parts?.map(p => p.text).filter(Boolean).join('') || '';
+  let out;
+  try { out = JSON.parse(said); } catch { return null; }
+  const line = typeof out?.text === 'string' ? out.text.trim().slice(0, 120) : '';
+  if (!line) return null;
+  return { text: line, readable: out.readable !== false };
+}
+
 // A brake on one visitor using up the free quota. Memory is per server instance, so this slows
 // abuse rather than stopping it: also set a rate limit rule in the Vercel firewall.
 const seen = new Map();
@@ -179,6 +224,16 @@ export default async function handler(req, res) {
     if (!text) return res.status(400).json({ error: 'No line to place.', box: null });
     if (image.length > MAX_BASE64) return res.status(413).json({ error: 'That photo is still too large after shrinking.', box: null });
     return res.status(200).json({ box: await placeLine({ image, mimeType, width, height, text }, key) });
+  }
+
+  // The wider second reading pass. A failure here costs nothing: the page keeps the line flagged
+  // as a best guess, which is what it was already showing.
+  if (body?.mode === 'reread') {
+    const text = typeof body?.text === 'string' ? body.text.trim().slice(0, 120) : '';
+    if (!text) return res.status(400).json({ error: 'No line to read again.', text: null });
+    const box = normaliseBox(body?.box, width, height);
+    const again = await rereadLine({ image, mimeType, text, box, width, height }, key);
+    return res.status(200).json(again ?? { text: null, readable: false });
   }
 
   const request = {
