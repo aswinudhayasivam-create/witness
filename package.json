@@ -5,6 +5,8 @@
   "license": "MIT",
   "scripts": {
     "test": "node --test test/*.test.js test/*.test.mjs",
-    "test:ui": "node test/ui.mjs"
+    "test:ui": "node test/ui.mjs",
+    "test:ui:early": "UI_PART=early node test/ui.mjs",
+    "test:ui:stack": "UI_PART=stack node test/ui.mjs"
   }
 }

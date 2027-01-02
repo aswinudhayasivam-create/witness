@@ -217,12 +217,17 @@ async function shrink(file) {
   } finally { URL.revokeObjectURL(url); }
 }
 const choose = () => $('file').click();
-$('file').onchange = e => {
-  const files = [...e.target.files].slice(0, MAX_PAGES);
-  e.target.value = '';
-  if (files.length > 1) runBatch(files);
-  else usePhoto(files[0]);
-};
+// On the stack, more photos are added to it; the cap is for the run, not for one pick.
+const onStack = () => document.body.dataset.state === 'stack' && pages.length > 0;
+function takeFiles(picked) {
+  const files = [...picked];
+  if (!files.length) return;
+  if (onStack()) return runBatch(files.slice(0, Math.max(1, MAX_PAGES - pages.length)), { append: true });
+  const capped = files.slice(0, MAX_PAGES);
+  if (capped.length > 1) runBatch(capped);
+  else usePhoto(capped[0]);
+}
+$('file').onchange = e => { const picked = [...e.target.files]; e.target.value = ''; takeFiles(picked); };
 $('alt').onclick = () => (altAction ?? choose)();
 $('sample').onclick = async () => {
   try {
@@ -247,9 +252,7 @@ document.addEventListener('dragleave', e => { if (!e.relatedTarget) $('case').cl
 document.addEventListener('drop', e => {
   e.preventDefault();
   $('case').classList.remove('over');
-  const files = [...(e.dataTransfer.files ?? [])].slice(0, MAX_PAGES);
-  if (files.length > 1) runBatch(files);
-  else usePhoto(files[0]);
+  takeFiles(e.dataTransfer.files ?? []);
 });
 
 /* ───────── checking one photo ───────── */
@@ -281,24 +284,29 @@ async function check() {
 }
 
 /* ───────── the stack: many pages, one after another ───────── */
-async function runBatch(files) {
+// Choosing more pages on the stack adds to it; choosing them from anywhere else starts a new one.
+async function runBatch(files, { append = false } = {}) {
   const mine = ++turn;
-  pages = []; current = -1;
+  if (!append) { pages = []; }
+  current = -1;
   clearResult();
-  for (let i = 0; i < files.length; i++) {
-    progress(i, files.length);
-    const page = await checkOne(files[i], mine);
-    if (mine !== turn) return;
-    pages.push(page);
-  }
+  pacing = true;
+  try {
+    for (let i = 0; i < files.length; i++) {
+      progress(i, files.length, append ? pages.length : 0);
+      const page = await checkOne(files[i], mine);
+      if (mine !== turn) return;
+      pages.push(page);
+    }
+  } finally { pacing = false; }
   if (mine !== turn) return;
   showStack();
 }
-function progress(done, total) {
+function progress(done, total, already = 0) {
   const body = [para(done
-    ? `${done} of ${total} read. Each page is read and checked in turn, one model request per page.`
-    : 'Each page is read and checked in turn, one model request per page. A class set takes a few minutes; leave this page open.')];
-  screen('reading', { title: `Reading page ${Math.min(done + 1, total)} of ${total}…`, body, go: 'Checking' });
+    ? `${done} of ${total} read. One request per page, plus up to three more on a page where a line has to be read again.`
+    : 'One request per page, plus up to three more on a page where a line has to be read again. They are spaced out to stay inside the minute\'s allowance, so a class set takes a few minutes; leave this page open.')];
+  screen('reading', { title: `Reading page ${Math.min(already + done + 1, already + total)} of ${already + total}…`, body, go: 'Checking' });
 }
 async function checkOne(file, mine) {
   let small;
@@ -310,9 +318,34 @@ async function checkOne(file, mine) {
   let checked = null;
   try { checked = checkWorking(lines); } catch { checked = null; }
   const page = { photo: small, lines, checked };
+  if (mine === turn) await placeMissing(page, mine);
   if (mine === turn) await rereadPass(page, mine);
   return page;
 }
+// A page that is printed before it is opened still needs its circle, so the placement call runs
+// during the stack rather than only when a page is on screen. Same call, same limit: three lines
+// a page, and nothing is invented if it comes back empty.
+async function placeMissing(page, mine) {
+  const breaks = (page.checked?.results ?? []).filter(r => r.verdict === 'wrong' && r.before && r.after);
+  for (const r of breaks.slice(0, 3)) {
+    const line = page.lines?.[r.index];
+    if (!line || Array.isArray(line.box)) continue;
+    try {
+      const { data } = await post({
+        mode: 'box',
+        image: page.photo.href.slice(page.photo.href.indexOf(',') + 1),
+        mimeType: 'image/jpeg',
+        width: page.photo.w,
+        height: page.photo.h,
+        text: line.read || line.text,
+      }, 15_000);
+      if (mine !== turn) return;
+      const b = Array.isArray(data?.box) && data.box.length === 4 ? data.box : null;
+      if (b) line.box = [b[1] * 1000, b[0] * 1000, b[3] * 1000, b[2] * 1000];
+    } catch { /* no box means no circle, never a guess */ }
+  }
+}
+
 function showStack() {
   current = -1;
   const rows = groupPages(pages);
@@ -380,16 +413,38 @@ async function rereadPass(page, mine) {
 }
 
 // The server stops at 30 s. A phone that loses signal may never hear back, so stop waiting too.
+//
+// A stack makes one request per page, plus up to three second reads and one placement call on a
+// page that needs them, and the server allows twelve requests a minute per visitor. So a stack
+// paces itself: one request at a time, and a gap between them, which is what keeps a class set
+// from being refused halfway. A 429 that still arrives is waited out and the same request is
+// sent again, up to twice; a single photo is never paced, because a person is waiting on it.
+const PACE_MS = Number(globalThis.WITNESS_PACE_MS) > 0 ? Number(globalThis.WITNESS_PACE_MS) : 5200;
+const RETRY_AFTER_MS = Number(globalThis.WITNESS_RETRY_MS) > 0 ? Number(globalThis.WITNESS_RETRY_MS) : 12_000;
+let pacing = false;      // true while a stack is running
+let lastPost = 0;        // when the last request left, for the gap
+
+const wait = ms => new Promise(done => setTimeout(done, ms));
 async function post(body, ms) {
-  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), ms);
-  try {
-    const r = await fetch('/api/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: stop.signal });
-    const data = await r.json().catch(e => { if (stop.signal.aborted) throw e; return {}; });
-    return { r, data };
-  } catch (e) {
-    if (stop.signal.aborted) throw { shown: 'Reading the photo took too long. Check your connection and try again.' };
-    throw e;
-  } finally { clearTimeout(timer); }
+  for (let attempt = 0; ; attempt += 1) {
+    if (pacing) {
+      const gap = lastPost + PACE_MS - Date.now();
+      if (gap > 0) await wait(gap);
+    }
+    lastPost = Date.now();
+    const stop = new AbortController(), timer = setTimeout(() => stop.abort(), ms);
+    try {
+      const r = await fetch('/api/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: stop.signal });
+      const data = await r.json().catch(e => { if (stop.signal.aborted) throw e; return {}; });
+      // Busy or over the minute's allowance: wait it out and ask once more, never twice.
+      if (r.status === 429 && attempt < 2) { await wait(RETRY_AFTER_MS); continue; }
+      return { r, data };
+    } catch (e) {
+      if (stop.signal.aborted) throw { shown: 'Reading the photo took too long. Check your connection and try again.' };
+      if (attempt < 2) { await wait(1500); continue; }
+      throw e;
+    } finally { clearTimeout(timer); }
+  }
 }
 async function readPhoto(page) {
   const { r, data } = await post({

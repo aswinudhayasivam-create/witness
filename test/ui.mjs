@@ -44,6 +44,12 @@ const PAYLOADS = {
 const rings = page => page.evaluate(() => document.querySelectorAll('#layer path[stroke="#74203A"]').length);
 const state = page => page.evaluate(() => document.body.dataset.state);
 
+const say = page => page.evaluate(() => document.getElementById('verdict').innerText);
+
+const stubPrint = page => page.addInitScript(() => { window.print = () => { window.__printed = true; }; });
+
+const PART = process.env.UI_PART || 'all';
+const inPart = name => PART === 'all' || PART === name;
 const browser = await chromium.launch();
 const problems = [];
 for (const [name, viewport] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844 }]]) {
@@ -90,6 +96,7 @@ for (const [name, viewport] of [['desktop', { width: 1440, height: 900 }], ['pho
     await ctx.close();
   }
 }
+if (inPart('early')) {
 // ── the edge paths, one at a time, on a desktop viewport ──
 async function open(payload, { status = 200, body, onRequest } = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
@@ -106,7 +113,6 @@ async function open(payload, { status = 200, body, onRequest } = {}) {
   await page.goto('http://127.0.0.1:8099/', { waitUntil: 'networkidle' });
   return page;
 }
-const say = page => page.evaluate(() => document.getElementById('verdict').innerText);
 
 // 1. pixel boxes: the page must tell the server the image size, and the circle must still land
 {
@@ -372,10 +378,11 @@ const say = page => page.evaluate(() => document.getElementById('verdict').inner
 }
 
 
+}
+if (inPart('stack')) {
 /* ── the stack: a tutor's pages, checked one after another ── */
 // window.print blocks in a real browser and does nothing in headless, so it is stubbed: what
 // matters here is what the report holds when the button is pressed.
-const stubPrint = page => page.addInitScript(() => { window.print = () => { window.__printed = true; }; });
 
 // 15. three pages become three groups, and a page in the stack opens on its own verdict
 {
@@ -546,6 +553,105 @@ const stubPrint = page => page.addInitScript(() => { window.print = () => { wind
   await page.context().close();
 }
 
+
+// 20. a stack paces itself and waits out a refusal instead of losing a page
+{
+  const jpg = await readFile(join(ROOT, 'wrong-working.jpg'));
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+  const page = await ctx.newPage();
+  await page.addInitScript(() => { globalThis.WITNESS_PACE_MS = 500; globalThis.WITNESS_RETRY_MS = 400; });
+  await stubPrint(page);
+  page.on('pageerror', e => problems.push(`pace: ${e.message}`));
+  // the refusal is deliberate, so its browser console error is expected and not a problem
+  page.on('console', m => { if (m.type() === 'error' && !/429|Too Many Requests/.test(m.text())) problems.push(`pace: ${m.text()}`); });
+  const at = [];
+  let refused = false;
+  await page.route('**/api/analyze', async route => {
+    const sent = JSON.parse(route.request().postData() || '{}');
+    if (sent.mode) return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ box: null, text: null, readable: false }) });
+    at.push(Date.now());
+    // the second page is refused once, exactly as the server does when the minute is used up
+    if (at.length === 2 && !refused) {
+      refused = true;
+      return route.fulfill({ status: 429, contentType: 'application/json', body: JSON.stringify({ error: 'Too many checks in a minute. Wait a moment and try again.' }) });
+    }
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(PAYLOADS.sound) });
+  });
+  await page.goto('http://127.0.0.1:8099/', { waitUntil: 'networkidle' });
+  await page.setInputFiles('#file', [1, 2, 3].map(n => ({ name: `pace-${n}.jpg`, mimeType: 'image/jpeg', buffer: jpg })));
+  await page.waitForSelector('body[data-state="stack"]', { timeout: 60000 });
+  assert.equal(refused, true, 'the test needs the refusal to have happened');
+  const rows = await page.evaluate(() => [...document.querySelectorAll('.stackrow')].map(b => b.textContent));
+  assert.equal(rows.length, 3, `a refused page is retried, not lost: ${JSON.stringify(rows)}`);
+  assert.ok(rows.every(r => /Every line follows/.test(r)), JSON.stringify(rows));
+  const gaps = at.slice(1).map((t, i) => t - at[i]);
+  assert.ok(gaps.every(g => g >= 400), `requests must be paced, gaps were ${JSON.stringify(gaps)}`);
+  await ctx.close();
+}
+
+// 21. choosing more pages while the stack is on screen adds to it
+{
+  const jpg = await readFile(join(ROOT, 'wrong-working.jpg'));
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+  const page = await ctx.newPage();
+  await page.addInitScript(() => { globalThis.WITNESS_PACE_MS = 200; });
+  await stubPrint(page);
+  page.on('pageerror', e => problems.push(`append: ${e.message}`));
+  page.on('console', m => { if (m.type() === 'error') problems.push(`append: ${m.text()}`); });
+  await page.route('**/api/analyze', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(PAYLOADS.sound) }));
+  await page.goto('http://127.0.0.1:8099/', { waitUntil: 'networkidle' });
+  await page.setInputFiles('#file', [1, 2].map(n => ({ name: `first-${n}.jpg`, mimeType: 'image/jpeg', buffer: jpg })));
+  await page.waitForSelector('body[data-state="stack"]', { timeout: 40000 });
+  assert.equal(await page.evaluate(() => document.querySelectorAll('.stackrow').length), 2);
+  await page.setInputFiles('#file', [{ name: 'third.jpg', mimeType: 'image/jpeg', buffer: jpg }]);
+  await page.waitForFunction(() => document.querySelectorAll('.stackrow').length === 3, null, { timeout: 40000 });
+  const rows = await page.evaluate(() => [...document.querySelectorAll('.stackrow')].map(b => b.textContent));
+  assert.equal(rows.length, 3, `the stack keeps what it had: ${JSON.stringify(rows)}`);
+  assert.match(rows[2], /^Page 3:/, rows[2]);
+  await ctx.close();
+}
+
+// 22. a page that is never opened still gets its circle, because the stack places it while it runs
+{
+  const jpg = await readFile(join(ROOT, 'wrong-working.jpg'));
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+  const page = await ctx.newPage();
+  await page.addInitScript(() => { globalThis.WITNESS_PACE_MS = 200; });
+  await stubPrint(page);
+  page.on('pageerror', e => problems.push(`batch box: ${e.message}`));
+  page.on('console', m => { if (m.type() === 'error') problems.push(`batch box: ${m.text()}`); });
+  const modes = [];
+  let reads = 0;
+  await page.route('**/api/analyze', async route => {
+    const sent = JSON.parse(route.request().postData() || '{}');
+    modes.push(sent.mode ?? 'read');
+    let body;
+    if (sent.mode === 'box') body = { box: [0.1, 0.55, 0.45, 0.64] };
+    else {
+      reads += 1;
+      body = reads === 1
+        ? { hypothesis: '', lines: [
+            { text: '3x + 5 = 20', readable: true, box: box(0.2) },
+            { text: '3x = 15', readable: true, box: box(0.4) },
+            { text: 'x = 6', readable: true, box: null },   // proved wrong, but no position
+          ] }
+        : PAYLOADS.sound;
+    }
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  });
+  await page.goto('http://127.0.0.1:8099/', { waitUntil: 'networkidle' });
+  // two files: one page starts a stack, so the unopened page is never displayed
+  await page.setInputFiles('#file', [1, 2].map(n => ({ name: `unplaced-${n}.jpg`, mimeType: 'image/jpeg', buffer: jpg })));
+  await page.waitForSelector('body[data-state="stack"]', { timeout: 40000 });
+  assert.ok(modes.includes('box'), `the placement call must run during the stack: ${JSON.stringify(modes)}`);
+  // print the stack without opening the page: the report must still carry the circle
+  await page.click('#print');
+  assert.equal(await page.evaluate(() => document.querySelectorAll('#report path[stroke="#74203A"]').length), 1,
+    'an unopened page prints with its circle');
+  await ctx.close();
+}
+
+}
 await browser.close();
 server.close();
 console.log(problems.length ? 'PROBLEMS:\n' + problems.join('\n') : 'no console or page errors');

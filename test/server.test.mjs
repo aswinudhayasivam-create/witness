@@ -228,3 +228,15 @@ test('a second read that still cannot be read says so rather than inventing a li
   const r = await call({ mode: 'reread', image: 'AAAA', text: 'x = ?' });
   assert.deepEqual(r.body, { text: null, readable: false });
 });
+
+test('the minute allowance is counted per visitor, and a different visitor is not punished', async () => {
+  globalThis.fetch = async () => reply([{ text: 'x = 6', readable: true, box: [0.1, 0.2, 0.4, 0.3] }]);
+  const who = `203.0.113.${Math.floor(Math.random() * 200) + 1}`;
+  const ask = ip => { const r = res(); return handler({ method: 'POST', body: { image: 'AAAA' }, headers: { 'x-forwarded-for': ip } }, r).then(() => r); };
+  // twelve in the minute are allowed, the thirteenth is refused
+  for (let i = 0; i < 12; i += 1) assert.equal((await ask(who)).code, 200, `request ${i + 1}`);
+  assert.equal((await ask(who)).code, 429);
+  assert.match((await ask(who)).body.error, /Too many checks in a minute/);
+  // a second visitor is counted separately, so a shared address does not lock everyone out
+  assert.equal((await ask(`${who}-other`)).code, 200);
+});
