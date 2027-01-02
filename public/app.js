@@ -18,7 +18,7 @@ let altAction = null;  // what the second button does on this screen
 const TODAY = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
 const SITE = 'witness-aswinudhayasivam-create.vercel.app';
 const VERDICT_STATES = ['break', 'unchecked', 'sound'];
-const MAX_PAGES = 30;  // a class set, and short of what one visitor's minute allows
+const MAX_PAGES = 20;  // a class set in one sitting; paced, a full run takes about two minutes
 
 /* ───────── small helpers ───────── */
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
@@ -178,7 +178,7 @@ function idle(note) {
 function ready() {
   clearResult();
   drawPhoto();
-  screen('ready', { title: 'Is every line in the photo?', body: [para('Check that the writing is sharp and nothing is cut off at the edges.'), para('Checking sends this photo through our server on Vercel to Google’s free Gemini tier, where human reviewers may read it. Leave out names and schools.')], go: 'Check my working', alt: true });
+  screen('ready', { title: 'Is every line in the photo?', body: [para('Check that the writing is sharp and nothing is cut off at the edges.'), para('Checking sends this photo to Google’s free Gemini tier, where human reviewers may read it. Crop out names, school headers and anything printed at the top of the page first.')], go: 'Check my working', alt: true });
 }
 function trouble(title, text) {
   screen('trouble', { title, body: [para(text)], go: 'Try again', alt: true });
@@ -303,9 +303,13 @@ async function runBatch(files, { append = false } = {}) {
   showStack();
 }
 function progress(done, total, already = 0) {
+  // Requests are spaced out, so the page says roughly how long the rest will take rather than
+  // leaving a tutor watching a number with no idea whether to wait.
+  const left = Math.max(0, total - done);
+  const minutes = Math.max(1, Math.round(left * PACE_MS * 1.3 / 60_000));
   const body = [para(done
-    ? `${done} of ${total} read. One request per page, plus up to three more on a page where a line has to be read again.`
-    : 'One request per page, plus up to three more on a page where a line has to be read again. They are spaced out to stay inside the minute\'s allowance, so a class set takes a few minutes; leave this page open.')];
+    ? `${done} of ${total} read. About ${minutes} minute${minutes === 1 ? '' : 's'} left. One request per page, plus up to two more on a page where a line has to be read again.`
+    : 'One request per page, plus up to two more on a page where a line has to be read again. They are spaced out to stay inside the server\'s minute allowance, so leave this page open; a full stack of twenty takes about two minutes.')];
   screen('reading', { title: `Reading page ${Math.min(already + done + 1, already + total)} of ${already + total}…`, body, go: 'Checking' });
 }
 async function checkOne(file, mine) {
@@ -388,7 +392,7 @@ function openPage(i) {
 // image size supplied, and the answer is offered as a correction for the user to confirm.
 // Nothing is applied on its own, and a failed second read costs nothing.
 async function rereadPass(page, mine) {
-  const hard = (page.lines ?? []).filter(l => l && l.readable === false).slice(0, 3);
+  const hard = (page.lines ?? []).filter(l => l && l.readable === false).slice(0, 2);
   for (const line of hard) {
     const text = String(line.read || line.text || '').trim();
     if (!text) continue;
