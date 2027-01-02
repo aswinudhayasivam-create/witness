@@ -655,6 +655,66 @@ if (inPart('stack')) {
 }
 
 }
+
+// 23. a photo added while a page is open joins the stack instead of wiping it
+{
+  const jpg = await readFile(join(ROOT, 'wrong-working.jpg'));
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+  const page = await ctx.newPage();
+  await page.addInitScript(() => { globalThis.WITNESS_PACE_MS = 200; });
+  await stubPrint(page);
+  page.on('pageerror', e => problems.push(`keep stack: ${e.message}`));
+  page.on('console', m => { if (m.type() === 'error') problems.push(`keep stack: ${m.text()}`); });
+  await page.route('**/api/analyze', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(PAYLOADS.sound) }));
+  await page.goto('http://127.0.0.1:8099/', { waitUntil: 'networkidle' });
+  await page.setInputFiles('#file', [1, 2].map(n => ({ name: `keep-${n}.jpg`, mimeType: 'image/jpeg', buffer: jpg })));
+  await page.waitForSelector('body[data-state="stack"]', { timeout: 40000 });
+  await page.locator('.stackrow').nth(0).click();                 // open a page
+  await page.waitForSelector('body[data-state="sound"]', { timeout: 20000 });
+  await page.setInputFiles('#file', [{ name: 'keep-3.jpg', mimeType: 'image/jpeg', buffer: jpg }]);
+  await page.waitForFunction(() => document.querySelectorAll('.stackrow').length === 3, null, { timeout: 40000 });
+  const rows = await page.evaluate(() => [...document.querySelectorAll('.stackrow')].map(b => b.textContent));
+  assert.equal(rows.length, 3, `a photo added from an open page joins the stack: ${JSON.stringify(rows)}`);
+  await ctx.close();
+}
+
+// 24. a page that failed is not a dead end: it keeps its message and can be tried again
+{
+  const jpg = await readFile(join(ROOT, 'wrong-working.jpg'));
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+  const page = await ctx.newPage();
+  await page.addInitScript(() => { globalThis.WITNESS_PACE_MS = 200; globalThis.WITNESS_RETRY_MS = 100; });
+  await stubPrint(page);
+  page.on('pageerror', e => problems.push(`retry: ${e.message}`));
+  // the deliberate 500 logs its own browser error; that one is expected
+  page.on('console', m => { if (m.type() === 'error' && !/500|Failed to load resource/.test(m.text())) problems.push(`retry: ${m.text()}`); });
+  let reads = 0;
+  await page.route('**/api/analyze', async route => {
+    reads += 1;
+    if (reads === 2) return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'The handwriting reader is busy. Try again in a minute.' }) });
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(PAYLOADS.sound) });
+  });
+  await page.goto('http://127.0.0.1:8099/', { waitUntil: 'networkidle' });
+  await page.setInputFiles('#file', [1, 2].map(n => ({ name: `retry-${n}.jpg`, mimeType: 'image/jpeg', buffer: jpg })));
+  await page.waitForSelector('body[data-state="stack"]', { timeout: 40000 });
+  const heads = await page.evaluate(() => [...document.querySelectorAll('.stackhead')].map(h => h.textContent));
+  assert.ok(heads.some(h => /whose check did not go through/.test(h)), heads.join(' | '));
+  // pages that need another look are listed first, so the failed page is the first row
+  await page.locator('.stackrow', { hasText: 'Page 2' }).click();
+  await page.waitForSelector('body[data-state="trouble"]', { timeout: 20000 });
+  assert.match(await say(page), /busy/, 'the real reason must survive');
+  assert.equal(await page.evaluate(() => document.getElementById('go').textContent), 'Try this page again');
+  await page.click('#go');
+  await page.waitForSelector('body[data-state="sound"]', { timeout: 30000 });
+  assert.equal(reads >= 3, true, 'the retry asks the server again');
+  await page.click('#alt');                                        // back to the stack
+  await page.waitForSelector('body[data-state="stack"]', { timeout: 10000 });
+  const after = await page.evaluate(() => [...document.querySelectorAll('.stackrow')].map(b => b.textContent));
+  assert.equal(after.length, 2, JSON.stringify(after));
+  assert.ok(after.every(r => /Every line follows/.test(r)), `the retried page is clean: ${JSON.stringify(after)}`);
+  await ctx.close();
+}
+
 await browser.close();
 server.close();
 console.log(problems.length ? 'PROBLEMS:\n' + problems.join('\n') : 'no console or page errors');

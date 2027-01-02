@@ -218,7 +218,9 @@ async function shrink(file) {
 }
 const choose = () => $('file').click();
 // On the stack, more photos are added to it; the cap is for the run, not for one pick.
-const onStack = () => document.body.dataset.state === 'stack' && pages.length > 0;
+// A stack, once it exists, is the working set: another photo is a page added to it, never a
+// reason to throw the pages already read away.
+const onStack = () => pages.length > 1;
 function takeFiles(picked) {
   const files = [...picked];
   if (!files.length) return;
@@ -239,13 +241,26 @@ $('sample').onclick = async () => {
 };
 $('go').onclick = () => {
   const state = document.body.dataset.state;
+  if (state === 'trouble' && current >= 0 && pages[current]?.error) return retryPage(current);
   if (['ready', 'trouble'].includes(state)) return check();
-  if (state === 'stack') return choose();
   return choose();
 };
+// One page, asked again: the same file, the same path, replacing that row in the stack.
+async function retryPage(i) {
+  const page = pages[i];
+  if (!page?.file) return;
+  const mine = ++turn;
+  screen('reading', { title: 'Reading that page again…', body: [para('The same photo, asked once more.')], go: 'Checking' });
+  pacing = true;
+  let fresh;
+  try { fresh = await checkOne(page.file, mine); } finally { pacing = false; }
+  if (mine !== turn) return;
+  pages[i] = fresh;
+  openPage(i);
+}
 document.addEventListener('paste', e => {
   const item = [...(e.clipboardData?.items ?? [])].find(i => i.type.startsWith('image/'));
-  if (item) { e.preventDefault(); usePhoto(item.getAsFile()); }
+  if (item) { e.preventDefault(); takeFiles([item.getAsFile()]); }
 });
 document.addEventListener('dragover', e => { e.preventDefault(); $('case').classList.add('over'); });
 document.addEventListener('dragleave', e => { if (!e.relatedTarget) $('case').classList.remove('over'); });
@@ -314,14 +329,14 @@ function progress(done, total, already = 0) {
 }
 async function checkOne(file, mine) {
   let small;
-  try { small = await shrink(file); } catch { return { error: 'I could not open that file.' }; }
+  try { small = await shrink(file); } catch { return { file, error: 'I could not open that file.' }; }
   let lines;
   try { lines = await readPhoto(small); }
-  catch (e) { return { photo: small, error: e?.shown ?? 'The reading did not go through.' }; }
-  if (!lines.length) return { photo: small, lines: [] };
+  catch (e) { return { file, photo: small, error: e?.shown ?? 'The reading did not go through.' }; }
+  if (!lines.length) return { file, photo: small, lines: [] };
   let checked = null;
   try { checked = checkWorking(lines); } catch { checked = null; }
-  const page = { photo: small, lines, checked };
+  const page = { file, photo: small, lines, checked };
   if (mine === turn) await placeMissing(page, mine);
   if (mine === turn) await rereadPass(page, mine);
   return page;
@@ -383,6 +398,16 @@ function openPage(i) {
   if (!page) return;
   current = i;
   turn += 1;                       // a late reply from another page must not land on this one
+  if (page.error) {
+    // A page that failed keeps its own message and a way to try it again, rather than a dead end.
+    if (page.photo) { photo = page.photo; drawPhoto(); }
+    screen('trouble', {
+      title: 'That page did not go through.',
+      body: [para(page.error), para('The other pages in the stack are not affected.')],
+      go: 'Try this page again', alt: true, altLabel: 'Back to the stack', onAlt: showStack,
+    });
+    return;
+  }
   photo = page.photo;
   currentLines = page.lines;
   showReading(page.lines);
